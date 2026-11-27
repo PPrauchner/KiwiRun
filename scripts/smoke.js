@@ -68,6 +68,8 @@ const FASE_FOGUETE = 'foguete';
 const MAPA_FOGUETE = new URL('../assets/mapas/foguete.tmj', import.meta.url);
 /** Quanto esperar para ver se algo se mexe (ou não), em ms. */
 const ESPERA_MS = 400;
+/** Por quantos quadros a invulnerabilidade tem de seguir zerada para contar como acabada. */
+const QUADROS_ESTAVEL = 10;
 /** Quanto esperar o bloqueio de entrada de uma tela nova vencer, em ms. */
 const ESPERA_BLOQUEIO_MS = SEGUNDOS_BLOQUEIO * 1000 + 200;
 /** Onde pôr o Kiwi para o arminho dar o pulinho sem encostar nele (pixels), e quanto esperar o meio dele. */
@@ -455,8 +457,21 @@ async function verificarPredadores(pagina, levarKiwi, checkpoint) {
   if (Math.abs(atravessou.x - checkpoint.x) <= 4) problemas.push('invulnerável, o contato lateral ainda devolveu o Kiwi ao Checkpoint');
   // Longe dos Predadores: parado dentro de um, o fim da invulnerabilidade o devolve ao Checkpoint de novo.
   await levarKiwi(checkpoint.x, checkpoint.y - 9);
-  await pagina.waitForTimeout(SEGUNDOS_INVULNERAVEL * 1000 + ESPERA_MS);
-  if ((await estadoDaFase(pagina)).invulneravel !== 0) problemas.push('a invulnerabilidade não acabou depois de ~1 s');
+  // Espera, quadro a quadro, a invulnerabilidade zerar e seguir zerada por alguns quadros,
+  // com teto folgado. Se ela subir no caminho, algo a religou com o Kiwi parado no Checkpoint.
+  const fimDaInvulnerabilidade = await pagina.waitForFunction(({ cena, quadros }) => {
+    const { jogo } = window.kiwirun;
+    const { invulneravel } = jogo.scene.getScene(cena);
+    const espera = (window.smokeInvulneravel ??= { anterior: invulneravel, religou: false, zerada: null });
+    if (invulneravel > espera.anterior) espera.religou = true;
+    espera.anterior = invulneravel;
+    if (invulneravel !== 0) espera.zerada = null;
+    else espera.zerada ??= jogo.loop.frame;
+    return espera.zerada !== null && jogo.loop.frame - espera.zerada >= quadros && { religou: espera.religou };
+  }, { cena: CENA_FASE, quadros: QUADROS_ESTAVEL }, { polling: 'raf', timeout: SEGUNDOS_INVULNERAVEL * 1000 * 3 })
+    .then((resultado) => resultado.jsonValue(), () => null);
+  if (fimDaInvulnerabilidade === null) problemas.push('a invulnerabilidade não acabou depois de ~1 s');
+  else if (fimDaInvulnerabilidade.religou) problemas.push('a invulnerabilidade religou com o Kiwi parado no Checkpoint');
   return problemas;
 }
 
