@@ -50,6 +50,12 @@ test('só o Foguete é uma Fase de subida', () => {
   assert.deepEqual(deSubida, ['foguete']);
 });
 
+test('cada Fase jogável declara o eixo do parallax: o Foguete, de subida, na vertical; as outras, na horizontal', () => {
+  const eixos = Object.fromEntries(MUNDOS.flatMap((mundo) => mundo.fases).map((fase) => [fase.id, fase.parallax]));
+
+  assert.deepEqual(eixos, { pecuaria: 'horizontal', porto: 'horizontal', foguete: 'vertical' });
+});
+
 test('Fase desconhecida é recusada', () => {
   assert.throws(() => buscarFase('lua'));
 });
