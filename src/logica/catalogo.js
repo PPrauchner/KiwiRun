@@ -17,6 +17,8 @@
  * @property {number | null} andamento - Andamento da música na Fase, em batidas por minuto;
  *   `null` toca o andamento base.
  * @property {boolean} [subida] - Se a Fase é uma subida vertical: a câmera olha acima do Kiwi.
+ * @property {import('./parallax.js').EixoParallax} parallax - Para que lado o fundo de montanhas
+ *   acompanha a câmera: rola na horizontal ou, numa subida, desce devagar na vertical.
  */
 
 /**
@@ -60,6 +62,7 @@ export const MUNDOS = Object.freeze([
         tempoReferencia: 30,
         // Mais rápido que o andamento base das telas: a Fase pede pressa.
         andamento: 140,
+        parallax: 'horizontal',
       },
       {
         id: 'porto',
@@ -73,6 +76,7 @@ export const MUNDOS = Object.freeze([
         tempoReferencia: 30,
         // O andamento da Pecuária: o Porto também pede pressa.
         andamento: 140,
+        parallax: 'horizontal',
       },
       {
         id: 'foguete',
@@ -87,6 +91,7 @@ export const MUNDOS = Object.freeze([
         // O andamento das outras Fases do Mundo: a subida também pede pressa.
         andamento: 140,
         subida: true,
+        parallax: 'vertical',
       },
     ],
   },
