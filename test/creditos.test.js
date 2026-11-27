@@ -21,10 +21,11 @@ function fase(id, chavesFato, emBreve = false) {
   return { id, chaveNome: `fase.${id}`, emBreve, mapa: null, itens: [], chavesFato, tempoReferencia: null };
 }
 
-test('a Pecuária e o Porto creditam a fonte dos seus Fatos uma vez só, lida do arquivo de fontes', () => {
+test('a Pecuária, o Porto e o Foguete creditam a fonte dos seus Fatos uma vez só, lida do arquivo de fontes', () => {
   assert.deepEqual(fontesPorFase(MUNDOS), [
     { chaveNome: 'fase.pecuaria', fontes: ['Anúncio da Série E da Halter (mar/2026)'] },
     { chaveNome: 'fase.porto', fontes: ['MPI, SOPI de junho de 2026'] },
+    { chaveNome: 'fase.foguete', fontes: ['Rocket Lab'] },
   ]);
 });
 
@@ -53,6 +54,7 @@ test('as seções creditam o grupo, os pacotes Kenney versionados, a música do 
   const arteSomPt = arteSom.chavesLinhas.map((chave) => DICIONARIOS.pt[chave]);
   assert.deepEqual(arteSomPt, [
     'Kenney — Pixel Platformer 1.2 (CC0)',
+    'Kenney — Pixel Platformer Industrial Expansion 1.0 (CC0)',
     'Kenney — Digital Audio (CC0)',
     'Música chiptune gerada por script do projeto',
   ]);

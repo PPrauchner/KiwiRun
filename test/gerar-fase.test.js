@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { gerarMapa } from '../scripts/gerar-fase.js';
 import { FISICA, PULO, TILE } from '../src/logica/pulo.js';
 import { COMPORTAMENTO_PREDADOR, PREDADORES, buscarFase } from '../src/logica/catalogo.js';
-import { NOME, TILESET_PORTO } from '../scripts/tileset.js';
+import { NOME, TILES_FOGUETE, TILES_INDUSTRIAL, TILESET_FOGUETE, TILESET_INDUSTRIAL, TILESET_PORTO } from '../scripts/tileset.js';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/gerar-fase.js', import.meta.url));
 
@@ -482,4 +482,170 @@ test('a descrição do Porto cabe no pulo e o .tmj versionado tem cais, guindast
   assert.equal(placa.type, 'placa.capturar');
   assert.ok(placa.x < primeiro.x, 'a Placa vem antes do primeiro Predador');
   assert.deepEqual([...new Set(objetosChamados(mapa, 'item').map((item) => item.type))].sort(), [...buscarFase('porto').itens].sort());
+});
+
+/** Uma descrição mínima de Fase de subida: a plataforma de lançamento, de ponta a ponta. */
+function descricaoTorre(campos = {}) {
+  return descricao({ altura: 30, piso: 'torre', trechos: [{ chao: 36, altura: 2 }], ...campos });
+}
+
+/** O id base 0 do tile, dentro do seu tileset, na camada `nome` do mapa. */
+function tileEm(mapa, nome, coluna, linha) {
+  const gid = gidEm(mapa, nome, coluna, linha);
+  const tileset = tilesetDoGid(mapa, gid);
+  return { tileset: tileset?.name, id: gid - (tileset?.firstgid ?? 0) };
+}
+
+test('o piso de torre embute o Industrial e o foguete depois do Kenney e faz a plataforma de lançamento zebrada', () => {
+  const mapa = gerarMapa(descricaoTorre());
+  const [kenney, industrial, foguete] = mapa.tilesets;
+  const topoDoChao = mapa.height - 2;
+
+  assert.deepEqual(mapa.tilesets.map((tileset) => tileset.name), [NOME, TILESET_INDUSTRIAL.nome, TILESET_FOGUETE.nome]);
+  assert.equal(industrial.firstgid, kenney.firstgid + kenney.tilecount);
+  assert.equal(foguete.firstgid, industrial.firstgid + industrial.tilecount);
+  assert.equal(industrial.image, '../tiles/industrial.png');
+  assert.deepEqual(tileEm(mapa, 'colisao', 4, topoDoChao).tileset, TILESET_INDUSTRIAL.nome);
+  assert.ok([TILES_INDUSTRIAL.zebra, TILES_INDUSTRIAL.zebraAlternada].includes(tileEm(mapa, 'colisao', 4, topoDoChao).id));
+  assert.equal(tileEm(mapa, 'colisao', 4, topoDoChao + 1).tileset, TILESET_INDUSTRIAL.nome);
+});
+
+test('cada andar vira uma viga de mão única na camada colisao, com as pontas, na altura pedida', () => {
+  const mapa = gerarMapa(descricaoTorre({ andares: [{ coluna: 4, largura: 4, altura: 5 }] }));
+  const linha = mapa.height - 5;
+  const industrial = mapa.tilesets.find((tileset) => tileset.name === TILESET_INDUSTRIAL.nome);
+
+  assert.equal(tileEm(mapa, 'colisao', 4, linha).tileset, TILESET_INDUSTRIAL.nome);
+  assert.deepEqual(
+    [3, 4, 5, 6, 7, 8].map((coluna) => tileEm(mapa, 'colisao', coluna, linha).id),
+    [0, TILES_INDUSTRIAL.vigaEsquerda, TILES_INDUSTRIAL.viga, TILES_INDUSTRIAL.viga, TILES_INDUSTRIAL.vigaDireita, 0],
+  );
+  for (const id of [TILES_INDUSTRIAL.vigaEsquerda, TILES_INDUSTRIAL.viga, TILES_INDUSTRIAL.vigaDireita]) {
+    const tile = industrial.tiles.find((candidato) => candidato.id === id);
+    assert.deepEqual(tile?.properties, [{ name: 'umaMao', type: 'bool', value: true }], `viga ${id}`);
+  }
+});
+
+test('andares se empilham até o alto, cada um ao alcance do pulo a partir do chão ou de um andar anterior', () => {
+  const andares = [
+    { coluna: 4, largura: 4, altura: 5 },
+    { coluna: 10, largura: 4, altura: 8 },
+    { coluna: 4, largura: 4, altura: 11 },
+    { coluna: 4, largura: 3, altura: 14 },
+  ];
+
+  assert.doesNotThrow(() => gerarMapa(descricaoTorre({ andares })));
+});
+
+test('andar alto demais para o pulo, ou longe demais na horizontal, é recusado', () => {
+  const alto = PULO.segurado.altura + 1;
+  assert.throws(() => gerarMapa(descricaoTorre({ andares: [{ coluna: 4, largura: 4, altura: 2 + alto }] })), /andar/);
+  // O segundo andar fica 6 tiles acima da plataforma: só o primeiro o alcançaria, e está longe.
+  const longe = [{ coluna: 2, largura: 2, altura: 5 }, { coluna: 7, largura: 2, altura: 8 }];
+  assert.throws(() => gerarMapa(descricaoTorre({ andares: longe })), /andar/);
+  assert.doesNotThrow(() => gerarMapa(descricaoTorre({ andares: [longe[0], { ...longe[1], coluna: 6 }] })), 'a 2 tiles, o pulo alcança');
+});
+
+test('Item, Samambaia-prateada, Checkpoint e Predador sobre um andar contam a altura a partir da viga', () => {
+  const andares = [{ coluna: 4, largura: 6, altura: 5 }];
+  const mapa = gerarMapa(descricaoTorre({
+    andares,
+    itens: [{ coluna: 5, item: 'motor', alturaSobreChao: 1, andar: 0 }],
+    samambaias: [{ coluna: 6, chave: 'fato.foguete.1', alturaSobreChao: 2, andar: 0 }],
+    checkpoints: [{ coluna: 7, andar: 0 }],
+    predadores: [{ especie: 'rato', de: 6, ate: 9, andar: 0 }],
+  }));
+  const topoDaViga = mapa.height - 5;
+  const [item] = objetosChamados(mapa, 'item');
+  const [samambaia] = objetosChamados(mapa, 'samambaia');
+  const [checkpoint] = objetosChamados(mapa, 'checkpoint');
+  const [predador] = objetosChamados(mapa, 'predador');
+
+  assert.equal(item.y, (topoDaViga - 0.5) * TILE);
+  assert.equal(samambaia.y, (topoDaViga - 1.5) * TILE);
+  assert.deepEqual([checkpoint.x, checkpoint.y], [7.5 * TILE, topoDaViga * TILE]);
+  assert.deepEqual([predador.x, predador.y, predador.width], [6 * TILE, (topoDaViga - 1) * TILE, 4 * TILE]);
+});
+
+test('objeto sobre um andar fora das colunas da viga, ou sobre um andar que não existe, é recusado', () => {
+  const andares = [{ coluna: 4, largura: 4, altura: 5 }];
+  assert.throws(() => gerarMapa(descricaoTorre({ andares, itens: [{ coluna: 9, item: 'motor', alturaSobreChao: 1, andar: 0 }] })), /andar/);
+  assert.throws(() => gerarMapa(descricaoTorre({ andares, checkpoints: [{ coluna: 5, andar: 1 }] })), /andar/);
+  assert.throws(() => gerarMapa(descricaoTorre({ andares, predadores: [{ especie: 'rato', de: 6, ate: 8, andar: 0 }] })), /predador/);
+});
+
+test('o fim pode ficar no alto, sobre um andar, com o mastro e a bandeira em cima dele', () => {
+  const andares = [{ coluna: 4, largura: 4, altura: 5 }];
+  const mapa = gerarMapa(descricaoTorre({ andares, fim: { coluna: 6, andar: 0 } }));
+  const [fim] = objetosChamados(mapa, 'fim');
+
+  assert.equal(fim.x, 6 * TILE);
+  assert.equal(fim.y + fim.height, (mapa.height - 5) * TILE);
+  assert.ok(gidEm(mapa, 'frente', 6, mapa.height - 6) > 0, 'o mastro sobre a viga');
+});
+
+test('cada Zona de queda marcada vira uma área "queda" de 2 tiles de altura, com o topo na altura pedida', () => {
+  const mapa = gerarMapa(descricaoTorre({ quedas: [{ de: 0, ate: 3, altura: 12 }] }));
+  const [queda] = objetosChamados(mapa, 'queda');
+
+  assert.deepEqual(
+    { x: queda.x, y: queda.y, width: queda.width, height: queda.height },
+    { x: 0, y: (mapa.height - 12) * TILE, width: 4 * TILE, height: 2 * TILE },
+  );
+});
+
+test('Zona de queda onde o Kiwi pisa é recusada: nada sólido dentro dela nem logo abaixo', () => {
+  const andares = [{ coluna: 2, largura: 3, altura: 5 }];
+  assert.throws(() => gerarMapa(descricaoTorre({ andares, quedas: [{ de: 0, ate: 3, altura: 7 }] })), /queda/);
+  assert.throws(() => gerarMapa(descricaoTorre({ quedas: [{ de: 0, ate: 3, altura: 3 }] })), /queda/);
+  assert.doesNotThrow(() => gerarMapa(descricaoTorre({ andares, quedas: [{ de: 0, ate: 1, altura: 7 }] })), 'ao lado da viga');
+});
+
+test('a torre ergue os montantes do andaime e a linha de combustível no fundo, da plataforma de lançamento ao topo', () => {
+  const mapa = gerarMapa(descricaoTorre({ torre: { de: 4, ate: 9, altura: 10 } }));
+  const acimaDoChao = mapa.height - 3;
+  const topo = mapa.height - 2 - 10;
+  const fundo = (coluna, linha) => tileEm(mapa, 'fundo', coluna, linha);
+
+  for (const coluna of [4, 9]) {
+    assert.deepEqual(fundo(coluna, acimaDoChao), { tileset: TILESET_INDUSTRIAL.nome, id: TILES_INDUSTRIAL.andaimeBase });
+    assert.equal(fundo(coluna, acimaDoChao - 4).id, TILES_INDUSTRIAL.andaime);
+    assert.equal(fundo(coluna, topo).id, TILES_INDUSTRIAL.andaimeTopo);
+    assert.equal(fundo(coluna, topo - 1).id, TILES_INDUSTRIAL.sinalizadorVermelho);
+  }
+  assert.equal(fundo(10, acimaDoChao).id, TILES_INDUSTRIAL.canoBase);
+  assert.equal(fundo(10, acimaDoChao - 4).id, TILES_INDUSTRIAL.cano);
+  assert.equal(fundo(10, topo).id, TILES_INDUSTRIAL.canoTopo);
+  assert.equal(gidEm(mapa, 'colisao', 4, acimaDoChao), 0, 'o andaime não é sólido');
+});
+
+test('o foguete fica de pé no fundo, sobre a plataforma de lançamento: motores embaixo e a coifa em cima', () => {
+  const mapa = gerarMapa(descricaoTorre({ foguete: { coluna: 12, altura: 8 } }));
+  const acimaDoChao = mapa.height - 3;
+  const fundo = (coluna, linha) => tileEm(mapa, 'fundo', coluna, linha);
+
+  assert.deepEqual(fundo(12, acimaDoChao), { tileset: TILESET_FOGUETE.nome, id: TILES_FOGUETE.motor });
+  assert.deepEqual(fundo(13, acimaDoChao), { tileset: TILESET_FOGUETE.nome, id: TILES_FOGUETE.motor + 1 });
+  assert.equal(fundo(12, acimaDoChao - 7).id, TILES_FOGUETE.coifa);
+  assert.equal(fundo(13, acimaDoChao - 7).id, TILES_FOGUETE.coifa + 1);
+  assert.ok([TILES_FOGUETE.corpo, TILES_FOGUETE.faixa].includes(fundo(12, acimaDoChao - 3).id));
+  assert.equal(gidEm(mapa, 'fundo', 12, acimaDoChao - 8), 0);
+});
+
+test('a descrição do Foguete cabe no pulo e o .tmj versionado sobe a torre: andares, Zonas de queda, o fim no alto e a Placa de pular mais alto', async () => {
+  const { default: foguete } = await import('../scripts/fases/foguete.js');
+  assert.doesNotThrow(() => gerarMapa(foguete));
+
+  const mapa = JSON.parse(await readFile(new URL('../assets/mapas/foguete.tmj', import.meta.url), 'utf8'));
+  const [inicio] = objetosChamados(mapa, 'inicio');
+  const [fim] = objetosChamados(mapa, 'fim');
+  const [placa] = objetosChamados(mapa, 'placa');
+
+  assert.deepEqual(mapa.tilesets.map((tileset) => tileset.name), [NOME, TILESET_INDUSTRIAL.nome, TILESET_FOGUETE.nome]);
+  assert.ok(mapa.height > mapa.width, 'a Fase é mais alta que larga');
+  assert.ok(inicio.y - fim.y > (mapa.height / 2) * TILE, 'o fim fica no alto da torre');
+  assert.ok(objetosChamados(mapa, 'queda').length > 0);
+  assert.equal(placa.type, 'placa.pular_alto');
+  assert.equal(objetosChamados(mapa, 'samambaia').length, 3);
+  assert.deepEqual([...new Set(objetosChamados(mapa, 'item').map((item) => item.type))].sort(), [...buscarFase('foguete').itens].sort());
 });

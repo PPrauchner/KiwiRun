@@ -1,5 +1,5 @@
 /**
- * @file Catálogo de Mundos: Economia/Tecnologia com Pecuária e Porto jogáveis e o resto "em breve".
+ * @file Catálogo de Mundos: Economia/Tecnologia com Pecuária, Porto e Foguete jogáveis e o resto "em breve".
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,15 +18,15 @@ test('Economia/Tecnologia é o único Mundo jogável; os outros estão em breve'
   assert.deepEqual(jogaveis, ['economia-tecnologia']);
 });
 
-test('em Economia/Tecnologia, Pecuária e Porto são jogáveis e o Foguete está em breve', () => {
+test('em Economia/Tecnologia, Pecuária, Porto e Foguete são jogáveis', () => {
   const mundo = MUNDOS.find((candidato) => candidato.id === 'economia-tecnologia');
   const estados = Object.fromEntries(mundo.fases.map((fase) => [fase.id, fase.emBreve]));
 
-  assert.deepEqual(estados, { pecuaria: false, porto: false, foguete: true });
+  assert.deepEqual(estados, { pecuaria: false, porto: false, foguete: false });
 });
 
 test('cada Fase jogável declara mapa, Itens do tema, chaves de Fato e tempo de referência', () => {
-  for (const id of ['pecuaria', 'porto']) {
+  for (const id of ['pecuaria', 'porto', 'foguete']) {
     const fase = buscarFase(id);
 
     assert.equal(fase.mapa, `assets/mapas/${id}.tmj`);
@@ -38,6 +38,16 @@ test('cada Fase jogável declara mapa, Itens do tema, chaves de Fato e tempo de 
 
 test('os Itens do Porto são a Kiwifruta e a caixa de exportação', () => {
   assert.deepEqual(buscarFase('porto').itens, ['kiwifruta', 'caixa']);
+});
+
+test('os Itens do Foguete são peças de foguete: o motor e a aleta', () => {
+  assert.deepEqual(buscarFase('foguete').itens, ['motor', 'aleta']);
+});
+
+test('só o Foguete é uma Fase de subida', () => {
+  const deSubida = MUNDOS.flatMap((mundo) => mundo.fases).filter((fase) => fase.subida).map((fase) => fase.id);
+
+  assert.deepEqual(deSubida, ['foguete']);
 });
 
 test('Fase desconhecida é recusada', () => {
@@ -85,9 +95,10 @@ test('a próxima Fase é a seguinte do mesmo Mundo, se jogável', () => {
   assert.equal(proximaFase('d', mundos), null, 'última Fase do Mundo');
 });
 
-test('a "Próxima Fase" da Pecuária é o Porto; depois do Porto, o Foguete está em breve', () => {
+test('a "Próxima Fase" da Pecuária é o Porto, a do Porto é o Foguete, e o Foguete é a última', () => {
   assert.equal(proximaFase('pecuaria')?.id, 'porto');
-  assert.equal(proximaFase('porto'), null);
+  assert.equal(proximaFase('porto')?.id, 'foguete');
+  assert.equal(proximaFase('foguete'), null);
 });
 
 test('todo Item das Fases do catálogo tem nome nos textos dos dois idiomas', () => {
