@@ -6,7 +6,9 @@
  * que passou (o início é o primeiro), mantendo os Itens, as Samambaias-prateadas e os Fatos já encontrados; tocar o
  * fim vence a Fase e abre o Placar, com os Itens por tipo e as Capturas por espécie. Até o
  * primeiro mover ou pular, a Fase
- * e o cronômetro ficam parados. Numa Fase de subida, a câmera olha um pouco acima do Kiwi. O HUD mostra o Tempo gasto, os Itens em "X/Y" e as
+ * e o cronômetro ficam parados. Numa Fase de subida, a câmera olha um pouco acima do Kiwi. Atrás do
+ * mapa, o céu e as nuvens do Kenney e as montanhas acompanham a câmera em parallax, no eixo que o
+ * Catálogo declara para a Fase: rolam na horizontal ou, numa subida, descem devagar. O HUD mostra o Tempo gasto, os Itens em "X/Y" e as
  * Samambaias-prateadas em "X/3"; pegar uma põe o seu Fato na Fila de Fatos, mostrada no topo
  * da tela sem pausar o jogo. Os Predadores patrulham entre as pontas da sua área no mapa, cada
  * espécie no seu ritmo, e o arminho dá um pulinho quando o Kiwi chega perto; em todas,
@@ -41,7 +43,8 @@ import { criarVigiaPreso } from '../logica/ovelha.js';
 import { acaoDaPlaca, BOTOES, BOTOES_DA_ACAO } from '../logica/placa.js';
 import { sentidoDaEsteira } from '../logica/esteira.js';
 import { esmagadoNoGuindaste, moverViga, SEGUNDOS_MONTADO } from '../logica/guindaste.js';
-import { FONTE, TEXTURA_BOTOES, TEXTURA_ESTEIRA, TEXTURA_GUINDASTE, TEXTURA_KIWI, TEXTURA_OVELHA, TEXTURA_QUADROS_TILESET, TEXTURA_SAMAMBAIA, texturaPredador } from './preload.js';
+import { CAMADAS_FUNDO, CEU, deslocamentoDaCamada, MONTANHAS } from '../logica/parallax.js';
+import { FONTE, QUADRO_FAIXA_CEU, TEXTURA_BOTOES, TEXTURA_CEU, TEXTURA_MONTANHAS, TEXTURA_ESTEIRA, TEXTURA_GUINDASTE, TEXTURA_KIWI, TEXTURA_OVELHA, TEXTURA_QUADROS_TILESET, TEXTURA_SAMAMBAIA, texturaPredador } from './preload.js';
 import { lerEntrada } from './entrada.js';
 import { criarVigiaInatividade } from './inatividade.js';
 import { criarControleSilencio } from './silencio.js';
@@ -57,6 +60,8 @@ const OLHAR_A_FRENTE = 48;
 const OLHAR_ACIMA = 72;
 const SUAVIDADE_CAMERA = 0.12;
 const COR_CEU = '#5fcde4';
+/** Topo da faixa de céu e nuvens do Kenney na tela, em pixels: abaixo do HUD, atrás dos picos. */
+const TOPO_FAIXA_CEU = 120;
 
 /** Quadros do Kenney no tileset (ids base 0): a bandeira em 2 quadros e o mastro. */
 const QUADROS_BANDEIRA = Object.freeze([111, 112]);
@@ -159,6 +164,8 @@ export class Fase extends Phaser.Scene {
   }
 
   create() {
+    // Antes de tudo, para ficar atrás do mapa.
+    this.criarFundo();
     const mapa = this.make.tilemap({ key: this.chaveMapa });
     // Cada tileset do mapa (o Kenney e, no Porto, o do cais; no Foguete, o Industrial e o do foguete)
     // usa a textura de mesmo nome.
@@ -617,6 +624,42 @@ export class Fase extends Phaser.Scene {
     return kiwi;
   }
 
+  /**
+   * Põe as camadas do fundo presas à câmera, da mais distante à mais próxima: a faixa de céu e
+   * nuvens do Kenney, com o seu fundo claro continuando até o pé da tela, e as montanhas,
+   * apoiadas no pé da tela.
+   */
+  criarFundo() {
+    const { width: largura, height: altura } = this.scale;
+    const presa = (objeto) => objeto.setOrigin(0).setScrollFactor(0);
+    const { altura: alturaFaixa } = CEU.faixa;
+    const faixa = presa(this.add.tileSprite(0, TOPO_FAIXA_CEU, largura, alturaFaixa, TEXTURA_CEU, QUADRO_FAIXA_CEU));
+    const baseFaixa = presa(this.add.rectangle(0, TOPO_FAIXA_CEU + alturaFaixa, largura, altura, CEU.corBase));
+    const montanhas = presa(this.add.tileSprite(0, altura - MONTANHAS.altura, largura, MONTANHAS.altura, TEXTURA_MONTANHAS));
+    const imagens = { ceu: [faixa, baseFaixa], montanhas: [montanhas] };
+    /** @type {{ camada: import('../logica/parallax.js').CamadaFundo, imagem: Phaser.GameObjects.TileSprite, pecas: { objeto: Phaser.GameObjects.Components.Transform, y: number }[] }[]} */
+    this.fundo = CAMADAS_FUNDO.map((camada) => {
+      const [imagem, ...resto] = imagens[camada.id];
+      return { camada, imagem, pecas: [imagem, ...resto].map((objeto) => ({ objeto, y: objeto.y })) };
+    });
+  }
+
+  /**
+   * Desloca cada camada do fundo pela rolagem da câmera, já calculada para o quadro que vai ser
+   * desenhado.
+   *
+   * @param {Phaser.Cameras.Scene2D.Camera} camera - A câmera da Fase.
+   * @param {number} rolagemYMaxima - A rolagem vertical com a câmera no pé do mapa.
+   */
+  moverFundo(camera, rolagemYMaxima) {
+    const rolagem = { rolagemX: camera.scrollX, rolagemY: camera.scrollY, rolagemYMaxima };
+    for (const { camada, imagem, pecas } of this.fundo) {
+      const { x, y } = deslocamentoDaCamada(camada, this.fase.parallax, rolagem);
+      imagem.tilePositionX = x;
+      for (const peca of pecas) peca.objeto.y = peca.y + y;
+    }
+  }
+
   /** @param {Phaser.Tilemaps.Tilemap} mapa - O mapa, cujos limites prendem a câmera. */
   configurarCamera(mapa) {
     const camera = this.cameras.main;
@@ -626,6 +669,9 @@ export class Fase extends Phaser.Scene {
     camera.setDeadzone(ZONA_MORTA.largura, ZONA_MORTA.altura);
     this.olharAcima = this.fase.subida ? OLHAR_ACIMA : 0;
     camera.setFollowOffset(-OLHAR_A_FRENTE, this.olharAcima);
+    // A câmera acerta a rolagem logo antes de desenhar: o fundo vai junto, sem um quadro de atraso.
+    const rolagemYMaxima = Math.max(0, mapa.heightInPixels - camera.height);
+    camera.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, () => this.moverFundo(camera, rolagemYMaxima));
   }
 
   /**
