@@ -2,11 +2,11 @@
  * @file Cena Fase genérica: monta qualquer Fase a partir do seu mapa `.tmj` e do Catálogo.
  *
  * O Kiwi anda e pula (física Arcade em passo fixo de 60/s); a borda inferior do mapa é
- * Zona de queda e devolve o Kiwi ao último Checkpoint por que passou (o início é o
- * primeiro), mantendo os Itens, as Samambaias-prateadas e os Fatos já encontrados; tocar o
+ * Zona de queda, como as Zonas de queda marcadas no mapa, e devolve o Kiwi ao último Checkpoint por
+ * que passou (o início é o primeiro), mantendo os Itens, as Samambaias-prateadas e os Fatos já encontrados; tocar o
  * fim vence a Fase e abre o Placar, com os Itens por tipo e as Capturas por espécie. Até o
  * primeiro mover ou pular, a Fase
- * e o cronômetro ficam parados. O HUD mostra o Tempo gasto, os Itens em "X/Y" e as
+ * e o cronômetro ficam parados. Numa Fase de subida, a câmera olha um pouco acima do Kiwi. O HUD mostra o Tempo gasto, os Itens em "X/Y" e as
  * Samambaias-prateadas em "X/3"; pegar uma põe o seu Fato na Fila de Fatos, mostrada no topo
  * da tela sem pausar o jogo. Os Predadores patrulham entre as pontas da sua área no mapa, cada
  * espécie no seu ritmo, e o arminho dá um pulinho quando o Kiwi chega perto; em todas,
@@ -53,6 +53,8 @@ const HITBOX = Object.freeze({ largura: 10, altura: 11, x: 4, y: 7 });
 /** Zona morta da câmera e quanto ela olha à frente do Kiwi, em pixels. */
 const ZONA_MORTA = Object.freeze({ largura: 60, altura: 48 });
 const OLHAR_A_FRENTE = 48;
+/** Quanto a câmera olha acima do Kiwi numa Fase de subida, em pixels. */
+const OLHAR_ACIMA = 72;
 const SUAVIDADE_CAMERA = 0.12;
 const COR_CEU = '#5fcde4';
 
@@ -158,7 +160,8 @@ export class Fase extends Phaser.Scene {
 
   create() {
     const mapa = this.make.tilemap({ key: this.chaveMapa });
-    // Cada tileset do mapa (o Kenney e, no Porto, o do cais) usa a textura de mesmo nome.
+    // Cada tileset do mapa (o Kenney e, no Porto, o do cais; no Foguete, o Industrial e o do foguete)
+    // usa a textura de mesmo nome.
     const tilesets = mapa.tilesets.map(({ name }) => mapa.addTilesetImage(name, name));
     mapa.createLayer('fundo', tilesets);
     const colisao = mapa.createLayer('colisao', tilesets);
@@ -200,6 +203,7 @@ export class Fase extends Phaser.Scene {
     this.criarOvelhas(objetos.filter((objeto) => objeto.name === 'ovelha'));
     this.criarEsteiras(objetos.filter((objeto) => objeto.name === 'esteira'));
     this.criarGuindastes(objetos.filter((objeto) => objeto.name === 'guindaste'));
+    this.criarQuedas(objetos.filter((objeto) => objeto.name === 'queda'));
 
     this.configurarCamera(mapa);
     this.entrada = criarInput();
@@ -467,6 +471,19 @@ export class Fase extends Phaser.Scene {
     for (const lona of this.lonasEsteira) lona.tilePositionX -= VELOCIDADE_ESTEIRA * dt;
   }
 
+  /**
+   * Cada Zona de queda marcada devolve o Kiwi que cai nela ao Checkpoint, como a borda inferior.
+   *
+   * @param {Phaser.Types.Tilemaps.TiledObject[]} areas - As áreas `queda` do mapa.
+   */
+  criarQuedas(areas) {
+    for (const { x, y, width: largura, height: altura } of areas) {
+      const zona = this.add.zone(x, y, largura, altura).setOrigin(0);
+      this.physics.add.existing(zona, true);
+      this.physics.add.overlap(this.kiwi, zona, () => this.voltarAoCheckpoint());
+    }
+  }
+
   /** @param {Phaser.Types.Physics.Arcade.SpriteWithDynamicBody} predador - O Predador que o Kiwi tocou. */
   tocarPredador(predador) {
     if (this.venceu || !predador.active) return;
@@ -607,7 +624,8 @@ export class Fase extends Phaser.Scene {
     camera.setBounds(0, 0, mapa.widthInPixels, mapa.heightInPixels);
     camera.startFollow(this.kiwi, true, SUAVIDADE_CAMERA, SUAVIDADE_CAMERA);
     camera.setDeadzone(ZONA_MORTA.largura, ZONA_MORTA.altura);
-    camera.setFollowOffset(-OLHAR_A_FRENTE, 0);
+    this.olharAcima = this.fase.subida ? OLHAR_ACIMA : 0;
+    camera.setFollowOffset(-OLHAR_A_FRENTE, this.olharAcima);
   }
 
   /**
@@ -642,7 +660,7 @@ export class Fase extends Phaser.Scene {
 
     if (direcao !== 0) {
       this.kiwi.setFlipX(direcao < 0);
-      this.cameras.main.setFollowOffset(-OLHAR_A_FRENTE * direcao, 0);
+      this.cameras.main.setFollowOffset(-OLHAR_A_FRENTE * direcao, this.olharAcima);
     }
     this.animar(direcao, body.blocked.down || sobreOvelha || sobreGuindaste !== null);
 
