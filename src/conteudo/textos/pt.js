@@ -93,7 +93,7 @@ export default {
   'fato.porto.1': 'A NZ deve exportar o recorde de 64,3 bi de dólares da NZ em alimentos e fibras em 2025-26.',
   'fato.porto.2': 'Laticínios rendem cerca de 45 por cento das exportações de alimentos e fibras da NZ.',
   'fato.porto.3': 'A NZ exportou volumes recordes de Kiwifruta e maçã em 2025-26.',
-  'fato.foguete.1': 'A Rocket Lab foi fundada em Auckland, em 2006, por Peter Beck.',
-  'fato.foguete.2': 'Em 2025, o Electron fez 21 lançamentos, todos com sucesso, a maioria de Mahia.',
-  'fato.foguete.3': 'Os motores Rutherford do foguete Electron são impressos em 3D.',
+  'fato.foguete.1': 'Em 2025, o Electron fez 21 lançamentos, todos com sucesso, a maioria de Māhia.',
+  'fato.foguete.2': 'Os motores Rutherford do foguete Electron são impressos em 3D.',
+  'fato.foguete.3': 'A Rocket Lab tem carteira recorde de US$ 3,57 bi em pedidos (set/2026).',
 };

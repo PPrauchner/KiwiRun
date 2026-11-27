@@ -25,7 +25,7 @@ test('a Pecuária, o Porto e o Foguete creditam a fonte dos seus Fatos uma vez s
   assert.deepEqual(fontesPorFase(MUNDOS), [
     { chaveNome: 'fase.pecuaria', fontes: ['Anúncio da Série E da Halter (mar/2026)'] },
     { chaveNome: 'fase.porto', fontes: ['MPI, SOPI de junho de 2026'] },
-    { chaveNome: 'fase.foguete', fontes: ['Rocket Lab'] },
+    { chaveNome: 'fase.foguete', fontes: ['Rocket Lab', 'Rocket Lab, resultados do 3º tri de 2026'] },
   ]);
 });
 

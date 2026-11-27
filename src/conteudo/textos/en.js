@@ -93,7 +93,7 @@ export default {
   'fato.porto.1': 'In 2025-26, NZ food and fibre exports are set to hit a record 64.3 billion NZ dollars.',
   'fato.porto.2': 'Dairy brings in about 45 per cent of New Zealand food and fibre exports.',
   'fato.porto.3': 'NZ exported record volumes of kiwifruit and apples in 2025-26.',
-  'fato.foguete.1': 'Rocket Lab was founded in Auckland in 2006 by Peter Beck.',
-  'fato.foguete.2': 'In 2025, Electron flew 21 launches, all successful, most of them from Mahia.',
-  'fato.foguete.3': 'The Rutherford engines of the Electron rocket are 3D printed.',
+  'fato.foguete.1': 'In 2025, Electron flew 21 launches, all successful, most of them from Mahia.',
+  'fato.foguete.2': 'The Rutherford engines of the Electron rocket are 3D printed.',
+  'fato.foguete.3': 'Rocket Lab has a record US$3.57bn order backlog (Sep 2026).',
 };
