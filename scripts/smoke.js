@@ -1016,6 +1016,18 @@ async function esperarSilencio(pagina, cena, ligado) {
 }
 
 /**
+ * Espera o jogo rodar dois quadros: um toque logo depois de outro da mesma tecla, sem um
+ * quadro sem ela entre os dois, conta como a tecla segurada e não como aperto novo.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo.
+ * @returns {Promise<void>} Quando os dois quadros tiverem rodado.
+ */
+async function esperarDoisQuadros(pagina) {
+  const quadro = await pagina.evaluate(() => window.kiwirun.jogo.loop.frame);
+  await pagina.waitForFunction((inicial) => window.kiwirun.jogo.loop.frame >= inicial + 2, quadro, { polling: 'raf' });
+}
+
+/**
  * Segura o Select de um controle `standard` simulado por alguns quadros e o solta.
  *
  * @param {import('playwright').Page} pagina - A página do jogo.
@@ -1183,6 +1195,7 @@ async function verificarMusica(pagina) {
   await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
   await pagina.keyboard.press('KeyM');
   if (!(await esperarSilencio(pagina, CENA_PLACAR, true))) problemas.push('M no Placar não cortou a música');
+  await esperarDoisQuadros(pagina);
   await pagina.keyboard.press('KeyM');
   if (!(await esperarSilencio(pagina, CENA_PLACAR, false))) problemas.push('M no Placar não devolveu a música');
   return problemas;
