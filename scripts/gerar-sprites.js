@@ -1,6 +1,6 @@
 /**
  * @file Gera os PNGs próprios na grade de 18×18: o sprite do Kiwi (faixa de quadros),
- * um sprite por Item, o da Samambaia-prateada, um por espécie de Predador, o da Ovelha, os ícones de botão das Placas e o do Silêncio (som cortado), o da esteira, o da viga do guindaste e o tileset do Porto (contêineres e cais), as peças de foguete e o tileset do foguete, desenhados por código numa paleta de pixel art. Os outros tiles vêm do Kenney Pixel
+ * um sprite por Item, o da Samambaia-prateada, um por espécie de Predador, o da Ovelha, os ícones de botão das Placas e o do Silêncio (som cortado), o da esteira, o da viga do guindaste e o tileset do Porto (contêineres e cais), as peças de foguete e o tileset do foguete, desenhados (e, fora da grade, a silhueta das montanhas do fundo) por código numa paleta de pixel art. Os outros tiles vêm do Kenney Pixel
  * Platformer (CC0). Sem dependências além do Node.
  *
  * Uso: `npm run gerar:sprites`.
@@ -13,6 +13,7 @@ import { TILE } from '../src/logica/pulo.js';
 import { imagemItem, imagemPredador } from '../src/logica/catalogo.js';
 import { BOTOES } from '../src/logica/placa.js';
 import { TILES_PORTO, TILESET_FOGUETE, TILESET_PORTO } from './tileset.js';
+import { MONTANHAS } from '../src/logica/parallax.js';
 
 const RAIZ_REPO = fileURLToPath(new URL('..', import.meta.url));
 export const IMAGEM_KIWI = 'assets/sprites/kiwi.png';
@@ -635,6 +636,74 @@ const DESENHOS_TILES_FOGUETE = Object.freeze(
   [coifaDoFoguete, (x) => corpoDoFoguete(x), faixaDoFoguete, motoresDoFoguete].flatMap(metadesDoFoguete),
 );
 
+/** Paleta das montanhas: rocha e neve, com o lado direito de cada pico na sombra. */
+const COR_MONTANHA = Object.freeze({
+  rocha: 0x9badb7,
+  rochaSombra: 0x847e87,
+  neve: 0xffffff,
+  neveSombra: 0xcbdbfc,
+});
+
+/**
+ * Picos dos Alpes do Sul: coluna e altura do cume a partir do topo da imagem, em pixels. O mais
+ * alto fica na frente dos outros.
+ */
+const PICOS = Object.freeze([[40, 4], [118, 30], [170, 0], [250, 22], [300, 40]]);
+/** Quantos pixels a encosta desce por coluna: os Alpes do Sul são íngremes. */
+const INCLINACAO = 1.5;
+/** Profundidade da neve no pico mais alto; picos mais baixos têm menos. */
+const NEVE_MAXIMA = 30;
+/** Dente da borda de baixo da neve, que repete a cada 5 colunas. */
+const DENTES_NEVE = Object.freeze([0, 2, 1, 3, 1]);
+/**
+ * A face na sombra: uma faixa rente à encosta direita de cada pico, com esta espessura no cume,
+ * que afina 1 pixel a cada tantos que desce, até sumir.
+ */
+const FACE_SOMBRA = 28;
+const AFINAMENTO_SOMBRA = 3;
+
+/**
+ * O pico que cobre um pixel: entre os que o têm sob a encosta, o mais alto, que fica na frente.
+ * Conta as cópias vizinhas de cada pico, para a imagem repetir sem emenda.
+ *
+ * @param {number} x - Coluna, de 0 à largura das montanhas.
+ * @param {number} y - Linha, de 0 à altura das montanhas.
+ * @returns {{ cume: number, aDireita: boolean, profundidade: number } | null} A altura do cume do
+ *   pico, se o pixel fica à direita dele e quantos pixels abaixo da encosta, ou null se nenhum
+ *   pico o cobre.
+ */
+function picoNoPixel(x, y) {
+  let frente = null;
+  for (const [picoX, cume] of PICOS) {
+    for (const copia of [-MONTANHAS.largura, 0, MONTANHAS.largura]) {
+      const distancia = x - (picoX + copia);
+      const profundidade = y - cume - Math.floor(Math.abs(distancia) * INCLINACAO);
+      if (profundidade >= 0 && (frente === null || cume < frente.cume)) frente = { cume, aDireita: distancia > 0, profundidade };
+    }
+  }
+  return frente;
+}
+
+/**
+ * A silhueta das montanhas: picos com neve no cume, iluminados pela esquerda, e a rocha até o
+ * pé da imagem.
+ *
+ * @param {number} x - Coluna, de 0 à largura das montanhas.
+ * @param {number} y - Linha, de 0 à altura das montanhas.
+ * @returns {number | null} A cor do pixel, ou null para o céu.
+ */
+export function desenhoMontanhas(x, y) {
+  const pico = picoNoPixel(x, y);
+  if (pico === null) return null;
+  const { cume, aDireita, profundidade } = pico;
+  const neve = Math.max(0, NEVE_MAXIMA - cume * 0.75);
+  if (neve > 0 && y < cume + neve + DENTES_NEVE[x % DENTES_NEVE.length]) {
+    return aDireita ? COR_MONTANHA.neveSombra : COR_MONTANHA.neve;
+  }
+  const espessura = FACE_SOMBRA - (y - cume) / AFINAMENTO_SOMBRA;
+  return aDireita && profundidade < espessura ? COR_MONTANHA.rochaSombra : COR_MONTANHA.rocha;
+}
+
 /**
  * Junta desenhos 18×18 numa grade, da esquerda para a direita e de cima para baixo.
  *
@@ -690,4 +759,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`Gerado ${TILESET_PORTO.imagem}`);
   await gravar(TILESET_FOGUETE.imagem, montarGrade(DESENHOS_TILES_FOGUETE, TILESET_FOGUETE.colunas));
   console.log(`Gerado ${TILESET_FOGUETE.imagem}`);
+  await gravar(MONTANHAS.imagem, codificarPng(MONTANHAS.largura, MONTANHAS.altura, desenhoMontanhas));
+  console.log(`Gerado ${MONTANHAS.imagem}`);
 }
