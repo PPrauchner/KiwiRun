@@ -63,6 +63,8 @@ const FASE_PECUARIA = 'pecuaria';
 const MAPA_PECUARIA = new URL('../assets/mapas/pecuaria.tmj', import.meta.url);
 const FASE_PORTO = 'porto';
 const MAPA_PORTO = new URL('../assets/mapas/porto.tmj', import.meta.url);
+const FASE_FOGUETE = 'foguete';
+const MAPA_FOGUETE = new URL('../assets/mapas/foguete.tmj', import.meta.url);
 /** Quanto esperar para ver se algo se mexe (ou não), em ms. */
 const ESPERA_MS = 400;
 /** Quanto esperar o bloqueio de entrada de uma tela nova vencer, em ms. */
@@ -1328,8 +1330,131 @@ async function verificarPorto(navegador, url) {
       { timeout: 2000 },
     ).then(() => true, () => false);
     if (!terminou) problemas.push('tocar o fim do Porto não abriu as Iniciais nem o Placar');
+    else problemas.push(...await verificarProximaDoPorto(pagina));
   } catch (erro) {
     problemas.push(`Porto não carregou pelo Menu: ${erro.message}`);
+  } finally {
+    await contexto.close();
+  }
+  return problemas;
+}
+
+/**
+ * Do fim do Porto (Iniciais ou Placar), escolhe a "Próxima Fase" do Placar e confere que ela abre
+ * o Foguete.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo, nas Iniciais ou no Placar do Porto.
+ * @returns {Promise<string[]>} Os problemas encontrados.
+ */
+async function verificarProximaDoPorto(pagina) {
+  if (await pagina.evaluate((cena) => window.kiwirun.jogo.scene.isActive(cena), CENA_INICIAIS)) {
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    for (const letra of 'ABC') await pagina.keyboard.press(`Key${letra}`);
+  }
+  if (!(await esperarCena(pagina, CENA_PLACAR))) return ['o fim do Porto não chegou ao Placar'];
+  await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+  const placar = await estadoDoPlacar(pagina);
+  if (!placar.opcoes.includes('proxima')) return ['o Placar do Porto não oferece "Próxima Fase" (o Foguete)'];
+  for (let i = 0; i < placar.opcoes.length && (await estadoDoPlacar(pagina)).opcao !== 'proxima'; i += 1) {
+    await pagina.keyboard.press('ArrowUp');
+    await pagina.waitForTimeout(ESPERA_MS / 4);
+  }
+  await pagina.keyboard.press('Enter');
+  const aberta = await pagina.waitForFunction(
+    (cena) => window.kiwirun.jogo.scene.getScene(cena)?.kiwi?.active === true,
+    CENA_FASE,
+    { timeout: LIMITE_MS },
+  ).then(() => pagina.evaluate((cena) => window.kiwirun.jogo.scene.getScene(cena).fase.id, CENA_FASE), () => null);
+  return aberta === FASE_FOGUETE ? [] : [`a "Próxima Fase" do Porto abriu "${aberta}", não o Foguete`];
+}
+
+/**
+ * Num navegador novo, escolhe o Foguete no Menu (duas Fases abaixo da Pecuária) e confere: a
+ * câmera mostrando mais acima do Kiwi no meio da torre; uma Zona de queda marcada devolvendo o
+ * Kiwi ao Checkpoint; e o fim, no alto da torre, abrindo as Iniciais ou o Placar.
+ *
+ * @param {import('playwright').Browser} navegador - O navegador do smoke.
+ * @param {string} url - O endereço do jogo.
+ * @returns {Promise<string[]>} Os problemas encontrados.
+ */
+async function verificarFoguete(navegador, url) {
+  const problemas = [];
+  const contexto = await navegador.newContext({ viewport: { width: 1280, height: 720 } });
+  const pagina = await contexto.newPage();
+  pagina.on('console', (mensagem) => {
+    if (mensagem.type() === 'error') problemas.push(`erro no console no Foguete: ${mensagem.text()}`);
+  });
+  pagina.on('pageerror', (erro) => problemas.push(`exceção na página no Foguete: ${erro.message}`));
+  try {
+    const mapa = JSON.parse(await readFile(MAPA_FOGUETE, 'utf8'));
+    const objetos = mapa.layers.find((camada) => camada.name === 'objetos').objects;
+    await pagina.goto(url);
+    await pagina.waitForFunction((cena) => window.kiwirun?.jogo?.scene.isActive(cena), CENA_TELA_INICIAL, { timeout: LIMITE_MS });
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    await pagina.keyboard.press('Enter');
+    if (!(await esperarCena(pagina, CENA_MENU))) return ['Enter na Tela inicial não abriu o Menu do Foguete'];
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    for (let i = 0; i < 2; i += 1) {
+      await pagina.keyboard.press('ArrowDown');
+      await pagina.waitForTimeout(ESPERA_MS / 4);
+    }
+    const sobCursor = await pagina.evaluate((cena) => window.kiwirun.jogo.scene.getScene(cena).menu.fase?.id, CENA_MENU);
+    if (sobCursor !== FASE_FOGUETE) return [`duas Fases abaixo da Pecuária, o cursor do Menu foi a "${sobCursor}", não ao Foguete`];
+    await pagina.keyboard.press('Enter');
+    await pagina.waitForFunction(
+      (cena) => window.kiwirun.jogo.scene.getScene(cena)?.kiwi?.active === true,
+      CENA_FASE,
+      { timeout: LIMITE_MS },
+    );
+    if ((await pagina.evaluate((cena) => window.kiwirun.jogo.scene.getScene(cena).fase.id, CENA_FASE)) !== FASE_FOGUETE) {
+      return ['o Menu não abriu o Foguete'];
+    }
+
+    // O primeiro mover dá a partida na Fase.
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    await pagina.keyboard.down('ArrowRight');
+    await pagina.waitForTimeout(ESPERA_MS / 4);
+    await pagina.keyboard.up('ArrowRight');
+
+    // No meio da torre, longe das bordas do mapa, a câmera mostra mais acima do Kiwi que abaixo.
+    const meio = objetos.filter((objeto) => objeto.name === 'checkpoint').sort((a, b) => a.y - b.y)[1];
+    await porKiwi(pagina, meio.x, meio.y);
+    await pagina.waitForTimeout(ESPERA_MS * 3);
+    const camera = await pagina.evaluate((cena) => {
+      const fase = window.kiwirun.jogo.scene.getScene(cena);
+      const { worldView } = fase.cameras.main;
+      return { acima: fase.kiwi.y - worldView.y, abaixo: worldView.bottom - fase.kiwi.y };
+    }, CENA_FASE);
+    if (camera.acima <= camera.abaixo) problemas.push(`a câmera não olha acima do Kiwi na subida: ${camera.acima} px acima, ${camera.abaixo} abaixo`);
+
+    // Cair numa Zona de queda marcada devolve o Kiwi ao Checkpoint.
+    const checkpoint = await pagina.evaluate((cena) => ({ ...window.kiwirun.jogo.scene.getScene(cena).checkpoint }), CENA_FASE);
+    const queda = objetos.find((objeto) => objeto.name === 'queda');
+    await pagina.evaluate(([cena, x, y]) => {
+      window.kiwirun.jogo.scene.getScene(cena).kiwi.body.reset(x, y);
+    }, [CENA_FASE, queda.x + queda.width / 2, queda.y + queda.height / 2]);
+    const voltou = await pagina.waitForFunction(
+      ([cena, x, y]) => {
+        const { kiwi } = window.kiwirun.jogo.scene.getScene(cena);
+        return Math.abs(kiwi.x - x) < 2 && Math.abs(kiwi.y - y) < 4;
+      },
+      [CENA_FASE, checkpoint.x, checkpoint.y],
+      { timeout: 3000 },
+    ).then(() => true, () => false);
+    if (!voltou) problemas.push('o Kiwi numa Zona de queda marcada não voltou ao Checkpoint');
+
+    const fim = objetos.find((objeto) => objeto.name === 'fim');
+    await pagina.evaluate(([cena, x, y]) => {
+      window.kiwirun.jogo.scene.getScene(cena).kiwi.body.reset(x, y);
+    }, [CENA_FASE, fim.x + fim.width / 2, fim.y + fim.height / 2]);
+    const terminou = await pagina.waitForFunction(
+      (cenas) => cenas.some((cena) => window.kiwirun.jogo.scene.isActive(cena)),
+      [CENA_INICIAIS, CENA_PLACAR],
+      { timeout: 2000 },
+    ).then(() => true, () => false);
+    if (!terminou) problemas.push('tocar o fim do Foguete não abriu as Iniciais nem o Placar');
+  } catch (erro) {
+    problemas.push(`Foguete não carregou pelo Menu: ${erro.message}`);
   } finally {
     await contexto.close();
   }
@@ -1476,6 +1601,7 @@ async function verificarJogo(url) {
     problemas.push(...await verificarMusica(pagina));
     problemas.push(...await verificarToque(navegador, url));
     problemas.push(...await verificarPorto(navegador, url));
+    problemas.push(...await verificarFoguete(navegador, url));
   } catch (erro) {
     problemas.push(`Pecuária não carregou pelo Menu: ${erro.message}`);
   } finally {
@@ -1492,4 +1618,4 @@ if (problemas.length > 0) {
   console.error(`Smoke falhou:\n- ${problemas.join('\n- ')}`);
   process.exit(1);
 }
-console.log('Smoke ok: Tela inicial, seletor PT | EN, Menu, Créditos e Pecuária abertos, HUD, Itens, Samambaias-prateadas, Fatos, Checkpoint, Predadores, Placas, Ovelhas, Iniciais, Placar, Recorde (recarregar e zerar), Pausa, bloqueio de entrada, Volta por inatividade, efeitos sonoros, Silêncio, música, aviso de toque, Wake Lock e o Porto (guindastes e esteiras) funcionando, sem erro no console nem requisição fora da origem.');
+console.log('Smoke ok: Tela inicial, seletor PT | EN, Menu, Créditos e Pecuária abertos, HUD, Itens, Samambaias-prateadas, Fatos, Checkpoint, Predadores, Placas, Ovelhas, Iniciais, Placar, Recorde (recarregar e zerar), Pausa, bloqueio de entrada, Volta por inatividade, efeitos sonoros, Silêncio, música, aviso de toque, Wake Lock, o Porto (guindastes, esteiras e a "Próxima Fase" ao Foguete) e o Foguete (câmera na subida, Zona de queda e o fim no alto) funcionando, sem erro no console nem requisição fora da origem.');
