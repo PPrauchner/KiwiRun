@@ -24,3 +24,40 @@ export const MONTANHAS = Object.freeze({
   largura: 320,
   altura: 270,
 });
+
+/** Para que lado o fundo acompanha a câmera numa Fase. @typedef {'horizontal' | 'vertical'} EixoParallax */
+
+/**
+ * @typedef {Object} CamadaFundo
+ * @property {string} id
+ * @property {Readonly<Record<EixoParallax, number>>} fator - Fração da rolagem da câmera que a
+ *   camada anda, em cada eixo; menor é mais distante.
+ */
+
+/** As camadas, da mais distante à mais próxima. @type {readonly CamadaFundo[]} */
+export const CAMADAS_FUNDO = Object.freeze([
+  Object.freeze({ id: 'ceu', fator: Object.freeze({ horizontal: 0.1, vertical: 0.04 }) }),
+  Object.freeze({ id: 'montanhas', fator: Object.freeze({ horizontal: 0.3, vertical: 0.1 }) }),
+]);
+
+/**
+ * @typedef {Object} Rolagem
+ * @property {number} rolagemX - Rolagem horizontal da câmera, em pixels.
+ * @property {number} rolagemY - Rolagem vertical da câmera, em pixels.
+ * @property {number} rolagemYMaxima - A rolagem vertical com a câmera no pé do mapa.
+ */
+
+/**
+ * Quanto uma camada do fundo se desloca com a câmera: na horizontal, o quanto a imagem rola; na
+ * vertical, o quanto ela desce na tela à medida que a câmera sobe do pé do mapa.
+ *
+ * @param {CamadaFundo} camada - A camada.
+ * @param {EixoParallax} eixo - O eixo da Fase.
+ * @param {Rolagem} rolagem - A rolagem da câmera.
+ * @returns {{ x: number, y: number }} A rolagem da imagem (x) e a descida na tela (y), em pixels.
+ */
+export function deslocamentoDaCamada(camada, eixo, { rolagemX, rolagemY, rolagemYMaxima }) {
+  const fator = camada.fator[eixo];
+  if (eixo === 'vertical') return { x: 0, y: Math.round((rolagemYMaxima - rolagemY) * fator) };
+  return { x: Math.round(rolagemX * fator), y: 0 };
+}
