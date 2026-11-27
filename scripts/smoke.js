@@ -30,7 +30,8 @@
  * navegador, e qualquer tecla abrindo o Menu), com a Wake Lock pedida ao abrir; e o Porto, escolhido
  * no Menu: guindastes e esteiras parados até o primeiro input, as esteiras empurrando o Kiwi no
  * sentido marcado, o guindaste levando-o montado e devolvendo-o ao Checkpoint quando ele fica
- * prensado, e o fim abrindo o Placar. Falha também se houver erro no console ou
+ * prensado, e o fim abrindo o Placar; e o parallax do fundo, mais lento que o cenário na Pecuária e
+ * descendo devagar na subida do Foguete, preso à câmera e sem suavização. Falha também se houver erro no console ou
  * requisição fora da origem.
  *
  * Uso: `npm run smoke`. Sai com código 1 e a lista de problemas quando algo falha.
@@ -1462,6 +1463,111 @@ async function verificarFoguete(navegador, url) {
 }
 
 /**
+ * Lê da cena Fase a câmera e cada camada do fundo: a rolagem da imagem, a altura na tela, se
+ * ela fica presa à câmera e se a textura é desenhada sem suavização.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo, com a Fase ativa.
+ * @returns {Promise<{ rolagemX: number, rolagemY: number, camadas: Record<string, { x: number, y: number,
+ *   presa: boolean, nitida: boolean }> }>} A câmera e as camadas, pelo id.
+ */
+function lerFundo(pagina) {
+  return pagina.evaluate((cena) => {
+    const fase = window.kiwirun.jogo.scene.getScene(cena);
+    const { scrollX, scrollY } = fase.cameras.main;
+    const camadas = Object.fromEntries(fase.fundo.map(({ camada, imagem }) => [camada.id, {
+      x: imagem.tilePositionX,
+      y: imagem.y,
+      presa: imagem.scrollFactorX === 0 && imagem.scrollFactorY === 0,
+      nitida: imagem.texture.source[0].scaleMode === Phaser.ScaleModes.NEAREST,
+    }]));
+    return { rolagemX: scrollX, rolagemY: scrollY, camadas };
+  }, CENA_FASE);
+}
+
+/**
+ * Abre uma Fase direto, dá a partida com um toque para a direita e devolve o fundo no início
+ * e depois de pôr o Kiwi no Checkpoint mais distante do início.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo.
+ * @param {string} faseId - A Fase.
+ * @param {URL} mapa - O `.tmj` da Fase.
+ * @param {(a: { x: number, y: number }, b: { x: number, y: number }) => number} ordem - Ordena
+ *   os Checkpoints, o mais distante por último.
+ * @returns {Promise<{ antes: Awaited<ReturnType<typeof lerFundo>>, depois: Awaited<ReturnType<typeof lerFundo>> }>}
+ */
+async function fundoAoAvancar(pagina, faseId, mapa, ordem) {
+  await pagina.evaluate(([cena, id]) => {
+    const { jogo } = window.kiwirun;
+    for (const outra of jogo.scene.getScenes(true)) jogo.scene.stop(outra.scene.key);
+    jogo.scene.start(cena, { faseId: id });
+  }, [CENA_FASE, faseId]);
+  await pagina.waitForFunction((cena) => window.kiwirun.jogo.scene.getScene(cena)?.kiwi?.active === true, CENA_FASE, { timeout: LIMITE_MS });
+  await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+  await pagina.keyboard.down('ArrowRight');
+  await pagina.waitForTimeout(ESPERA_MS / 8);
+  await pagina.keyboard.up('ArrowRight');
+  await pagina.waitForTimeout(ESPERA_MS);
+  const antes = await lerFundo(pagina);
+  const objetos = JSON.parse(await readFile(mapa, 'utf8')).layers.find((camada) => camada.name === 'objetos').objects;
+  const longe = objetos.filter((objeto) => objeto.name === 'checkpoint').sort(ordem).at(-1);
+  await porKiwi(pagina, longe.x, longe.y);
+  await pagina.waitForTimeout(ESPERA_MS * 4);
+  return { antes, depois: await lerFundo(pagina) };
+}
+
+/**
+ * Num navegador novo, confere o parallax do fundo: na Pecuária, o céu e as montanhas rolam na
+ * horizontal mais devagar que o cenário (o céu, mais devagar ainda); no Foguete, o fundo desce
+ * na tela com fator pequeno enquanto a câmera sobe. Em ambas, o fundo fica preso à câmera e
+ * desenhado sem suavização.
+ *
+ * @param {import('playwright').Browser} navegador - O navegador do smoke.
+ * @param {string} url - O endereço do jogo.
+ * @returns {Promise<string[]>} Os problemas encontrados.
+ */
+async function verificarParallax(navegador, url) {
+  const problemas = [];
+  const contexto = await navegador.newContext({ viewport: { width: 1280, height: 720 } });
+  const pagina = await contexto.newPage();
+  pagina.on('pageerror', (erro) => problemas.push(`exceção na página no parallax: ${erro.message}`));
+  try {
+    await pagina.goto(url);
+    await pagina.waitForFunction((cena) => window.kiwirun?.jogo?.scene.isActive(cena), CENA_TELA_INICIAL, { timeout: LIMITE_MS });
+
+    const pecuaria = await fundoAoAvancar(pagina, FASE_PECUARIA, MAPA_PECUARIA, (a, b) => a.x - b.x);
+    const andou = pecuaria.depois.rolagemX - pecuaria.antes.rolagemX;
+    const rolou = (id) => pecuaria.depois.camadas[id].x - pecuaria.antes.camadas[id].x;
+    if (andou <= 0) problemas.push(`na Pecuária, a câmera não andou para a direita: ${andou} px`);
+    if (!(rolou('montanhas') > 0 && rolou('montanhas') < andou)) {
+      problemas.push(`na Pecuária, as montanhas não rolaram mais devagar que o cenário: ${rolou('montanhas')} px para ${andou}`);
+    }
+    if (!(rolou('ceu') > 0 && rolou('ceu') < rolou('montanhas'))) {
+      problemas.push(`na Pecuária, o céu não rolou mais devagar que as montanhas: ${rolou('ceu')} px para ${rolou('montanhas')}`);
+    }
+
+    const foguete = await fundoAoAvancar(pagina, FASE_FOGUETE, MAPA_FOGUETE, (a, b) => b.y - a.y);
+    const subiu = foguete.antes.rolagemY - foguete.depois.rolagemY;
+    const desceu = foguete.depois.camadas.montanhas.y - foguete.antes.camadas.montanhas.y;
+    if (subiu <= 0) problemas.push(`no Foguete, a câmera não subiu: ${subiu} px`);
+    if (!(desceu > 0 && desceu <= subiu * 0.2)) {
+      problemas.push(`no Foguete, as montanhas não acompanharam a câmera na vertical com fator pequeno: ${desceu} px para ${subiu}`);
+    }
+
+    for (const [fase, { depois }] of [[FASE_PECUARIA, pecuaria], [FASE_FOGUETE, foguete]]) {
+      for (const [id, { presa, nitida }] of Object.entries(depois.camadas)) {
+        if (!presa) problemas.push(`em ${fase}, a camada ${id} do fundo não está presa à câmera`);
+        if (!nitida) problemas.push(`em ${fase}, a camada ${id} do fundo é desenhada com suavização`);
+      }
+    }
+  } catch (erro) {
+    problemas.push(`o parallax não pôde ser conferido: ${erro.message}`);
+  } finally {
+    await contexto.close();
+  }
+  return problemas;
+}
+
+/**
  * Abre o jogo num aparelho de toque emulado, sem Wake Lock no navegador: a Tela inicial mostra
  * "Jogue no computador" com o link do Pages, nada quebra, e uma tecla abre o Menu mesmo assim.
  *
@@ -1602,6 +1708,7 @@ async function verificarJogo(url) {
     problemas.push(...await verificarToque(navegador, url));
     problemas.push(...await verificarPorto(navegador, url));
     problemas.push(...await verificarFoguete(navegador, url));
+    problemas.push(...await verificarParallax(navegador, url));
   } catch (erro) {
     problemas.push(`Pecuária não carregou pelo Menu: ${erro.message}`);
   } finally {
@@ -1618,4 +1725,4 @@ if (problemas.length > 0) {
   console.error(`Smoke falhou:\n- ${problemas.join('\n- ')}`);
   process.exit(1);
 }
-console.log('Smoke ok: Tela inicial, seletor PT | EN, Menu, Créditos e Pecuária abertos, HUD, Itens, Samambaias-prateadas, Fatos, Checkpoint, Predadores, Placas, Ovelhas, Iniciais, Placar, Recorde (recarregar e zerar), Pausa, bloqueio de entrada, Volta por inatividade, efeitos sonoros, Silêncio, música, aviso de toque, Wake Lock, o Porto (guindastes, esteiras e a "Próxima Fase" ao Foguete) e o Foguete (câmera na subida, Zona de queda e o fim no alto) funcionando, sem erro no console nem requisição fora da origem.');
+console.log('Smoke ok: Tela inicial, seletor PT | EN, Menu, Créditos e Pecuária abertos, HUD, Itens, Samambaias-prateadas, Fatos, Checkpoint, Predadores, Placas, Ovelhas, Iniciais, Placar, Recorde (recarregar e zerar), Pausa, bloqueio de entrada, Volta por inatividade, efeitos sonoros, Silêncio, música, aviso de toque, Wake Lock, o Porto (guindastes, esteiras e a "Próxima Fase" ao Foguete), o Foguete (câmera na subida, Zona de queda e o fim no alto) e o parallax do fundo (horizontal na Pecuária, vertical no Foguete) funcionando, sem erro no console nem requisição fora da origem.');
