@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { TILE } from '../src/logica/pulo.js';
 import { COLUNAS, IMAGEM, LICENCA, QUANTIDADE, TILESET_FOGUETE, TILESET_INDUSTRIAL, TILESET_PORTO } from '../scripts/tileset.js';
-import { IMAGEM_BOTOES, IMAGEM_ESTEIRA, IMAGEM_GUINDASTE, IMAGEM_OVELHA, IMAGEM_SAMAMBAIA, IMAGEM_SILENCIO, QUADROS_KIWI } from '../scripts/gerar-sprites.js';
+import { desenhoMontanhas, IMAGEM_BOTOES, IMAGEM_ESTEIRA, IMAGEM_GUINDASTE, IMAGEM_OVELHA, IMAGEM_SAMAMBAIA, IMAGEM_SILENCIO, QUADROS_KIWI } from '../scripts/gerar-sprites.js';
+import { CEU, MONTANHAS } from '../src/logica/parallax.js';
 import { BOTOES, BOTOES_DA_ACAO } from '../src/logica/placa.js';
 import { MUNDOS, PREDADORES, imagemItem, imagemPredador } from '../src/logica/catalogo.js';
 
@@ -127,6 +128,30 @@ test('o tileset do foguete, gerado por script, tem as colunas e linhas de tiles 
 
   assert.equal(largura, TILESET_FOGUETE.colunas * TILE);
   assert.equal(altura, Math.ceil(TILESET_FOGUETE.quantidade / TILESET_FOGUETE.colunas) * TILE);
+});
+
+test('o céu e as nuvens vêm da folha de fundos do Kenney Pixel Platformer, em tiles 24×24', async () => {
+  const { largura, altura } = await dimensoes(CEU.imagem);
+
+  assert.equal(largura, CEU.colunas * CEU.tile);
+  assert.equal(altura, Math.ceil(CEU.quantidade / CEU.colunas) * CEU.tile);
+  assert.ok(CEU.faixa.largura % CEU.tile === 0 && CEU.faixa.altura % CEU.tile === 0);
+});
+
+test('a silhueta das montanhas é gerada no tamanho declarado', async () => {
+  const { largura, altura } = await dimensoes(MONTANHAS.imagem);
+
+  assert.deepEqual([largura, altura], [MONTANHAS.largura, MONTANHAS.altura]);
+});
+
+test('a silhueta das montanhas repete na horizontal sem emenda', () => {
+  const topo = (x) => {
+    for (let y = 0; y < MONTANHAS.altura; y += 1) if (desenhoMontanhas(x, y) !== null) return y;
+    return MONTANHAS.altura;
+  };
+
+  assert.ok(Math.abs(topo(MONTANHAS.largura - 1) - topo(0)) <= 1);
+  assert.equal(desenhoMontanhas(0, MONTANHAS.altura - 1) !== null, true);
 });
 
 test('as peças de foguete, motor e aleta, têm sprite 18×18 gerado', async () => {
