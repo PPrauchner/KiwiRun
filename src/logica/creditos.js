@@ -20,7 +20,7 @@ export const SECOES_CREDITOS = Object.freeze([
   Object.freeze({ chaveTitulo: 'creditos.grupo', chavesLinhas: Object.freeze(['creditos.grupo.apresentacao']) }),
   Object.freeze({
     chaveTitulo: 'creditos.arte_som',
-    chavesLinhas: Object.freeze(['creditos.kenney.pixel_platformer', 'creditos.kenney.digital_audio', 'creditos.musica']),
+    chavesLinhas: Object.freeze(['creditos.kenney.pixel_platformer', 'creditos.kenney.industrial', 'creditos.kenney.digital_audio', 'creditos.musica']),
   }),
   Object.freeze({ chaveTitulo: 'creditos.codigo', chavesLinhas: Object.freeze(['creditos.phaser']) }),
 ]);

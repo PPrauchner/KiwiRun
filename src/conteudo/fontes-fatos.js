@@ -13,6 +13,8 @@
 
 const ANUNCIO_HALTER = 'Anúncio da Série E da Halter (mar/2026)';
 const SOPI_MPI = 'MPI, SOPI de junho de 2026';
+const ROCKET_LAB = 'Rocket Lab';
+const RESULTADOS_ROCKET_LAB = 'Rocket Lab, resultados do 3º tri de 2026';
 
 /** @type {Readonly<Record<string, FonteFato>>} */
 export default Object.freeze({
@@ -23,4 +25,8 @@ export default Object.freeze({
   'fato.porto.1': { fonte: SOPI_MPI, provisorio: false },
   'fato.porto.2': { fonte: SOPI_MPI, provisorio: false },
   'fato.porto.3': { fonte: SOPI_MPI, provisorio: false },
+  // Candidatos F2, F3 e F5 do material do Assunto, validados pelo autor na #27.
+  'fato.foguete.1': { fonte: ROCKET_LAB, provisorio: false },
+  'fato.foguete.2': { fonte: ROCKET_LAB, provisorio: false },
+  'fato.foguete.3': { fonte: RESULTADOS_ROCKET_LAB, provisorio: false },
 });

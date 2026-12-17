@@ -58,6 +58,18 @@ test('o Porto referencia três Fatos', () => {
   assert.equal(porto.chavesFato.length, 3);
 });
 
+test('o Foguete referencia três Fatos', () => {
+  const foguete = MUNDOS.flatMap((mundo) => mundo.fases).find((fase) => fase.id === 'foguete');
+
+  assert.equal(foguete.chavesFato.length, 3);
+});
+
+test('os Fatos do Foguete são os definitivos, sem a marca de provisório', () => {
+  const foguete = MUNDOS.flatMap((mundo) => mundo.fases).find((fase) => fase.id === 'foguete');
+
+  for (const chave of foguete.chavesFato) assert.equal(FONTES_FATOS[chave].provisorio, false, `${chave} ainda provisório`);
+});
+
 test('os Fatos da Pecuária são os definitivos, sem a marca de provisório', () => {
   const pecuaria = MUNDOS.flatMap((mundo) => mundo.fases).find((fase) => fase.id === 'pecuaria');
 

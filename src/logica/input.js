@@ -221,24 +221,34 @@ export function criarInput({ segundosBloqueio = SEGUNDOS_BLOQUEIO } = {}) {
  */
 export function criarTeclado() {
   const seguradas = new Set();
+  /**
+   * As teclas da próxima leitura, na ordem do último aperto: as Iniciais dependem dela
+   * quando duas letras chegam no mesmo quadro.
+   */
+  let doQuadro = new Set();
   let tocadas = new Set();
 
   return {
     apertar(codigo) {
       seguradas.add(codigo);
       tocadas.add(codigo);
+      doQuadro.delete(codigo);
+      doQuadro.add(codigo);
     },
     soltar(codigo) {
       seguradas.delete(codigo);
+      if (!tocadas.has(codigo)) doQuadro.delete(codigo);
     },
     soltarTudo() {
       seguradas.clear();
       tocadas.clear();
+      doQuadro.clear();
     },
     ler() {
-      const doQuadro = new Set([...seguradas, ...tocadas]);
+      const lidas = doQuadro;
+      doQuadro = new Set([...lidas].filter((codigo) => seguradas.has(codigo)));
       tocadas = new Set();
-      return doQuadro;
+      return lidas;
     },
   };
 }

@@ -252,6 +252,27 @@ test('teclado: toque mais curto que um quadro ainda aparece numa leitura', () =>
   assert.deepEqual([...teclado.ler()], []);
 });
 
+test('teclado: as teclas de um quadro saem na ordem em que foram apertadas, soltas ou não', () => {
+  const teclado = criarTeclado();
+  teclado.apertar('KeyW');
+  teclado.soltar('KeyW');
+  teclado.apertar('KeyM');
+
+  assert.deepEqual([...teclado.ler()], ['KeyW', 'KeyM']);
+});
+
+test('teclado: tecla segurada desde uma leitura anterior segue a cronologia, sem inverter as tocadas', () => {
+  const teclado = criarTeclado();
+  teclado.apertar('Space');
+  teclado.ler();
+  teclado.apertar('KeyW');
+  teclado.soltar('KeyW');
+  teclado.apertar('KeyN');
+
+  assert.deepEqual([...teclado.ler()], ['Space', 'KeyW', 'KeyN']);
+  assert.deepEqual([...teclado.ler()], ['Space', 'KeyN']);
+});
+
 test('teclado: perder o foco solta tudo', () => {
   const teclado = criarTeclado();
   teclado.apertar('ArrowRight');

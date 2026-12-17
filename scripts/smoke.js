@@ -30,7 +30,8 @@
  * navegador, e qualquer tecla abrindo o Menu), com a Wake Lock pedida ao abrir; e o Porto, escolhido
  * no Menu: guindastes e esteiras parados até o primeiro input, as esteiras empurrando o Kiwi no
  * sentido marcado, o guindaste levando-o montado e devolvendo-o ao Checkpoint quando ele fica
- * prensado, e o fim abrindo o Placar. Falha também se houver erro no console ou
+ * prensado, e o fim abrindo o Placar; e o parallax do fundo, mais lento que o cenário na Pecuária e
+ * descendo devagar na subida do Foguete, preso à câmera e sem suavização. Falha também se houver erro no console ou
  * requisição fora da origem.
  *
  * Uso: `npm run smoke`. Sai com código 1 e a lista de problemas quando algo falha.
@@ -63,8 +64,12 @@ const FASE_PECUARIA = 'pecuaria';
 const MAPA_PECUARIA = new URL('../assets/mapas/pecuaria.tmj', import.meta.url);
 const FASE_PORTO = 'porto';
 const MAPA_PORTO = new URL('../assets/mapas/porto.tmj', import.meta.url);
+const FASE_FOGUETE = 'foguete';
+const MAPA_FOGUETE = new URL('../assets/mapas/foguete.tmj', import.meta.url);
 /** Quanto esperar para ver se algo se mexe (ou não), em ms. */
 const ESPERA_MS = 400;
+/** Por quantos quadros a invulnerabilidade tem de seguir zerada para contar como acabada. */
+const QUADROS_ESTAVEL = 10;
 /** Quanto esperar o bloqueio de entrada de uma tela nova vencer, em ms. */
 const ESPERA_BLOQUEIO_MS = SEGUNDOS_BLOQUEIO * 1000 + 200;
 /** Onde pôr o Kiwi para o arminho dar o pulinho sem encostar nele (pixels), e quanto esperar o meio dele. */
@@ -452,8 +457,21 @@ async function verificarPredadores(pagina, levarKiwi, checkpoint) {
   if (Math.abs(atravessou.x - checkpoint.x) <= 4) problemas.push('invulnerável, o contato lateral ainda devolveu o Kiwi ao Checkpoint');
   // Longe dos Predadores: parado dentro de um, o fim da invulnerabilidade o devolve ao Checkpoint de novo.
   await levarKiwi(checkpoint.x, checkpoint.y - 9);
-  await pagina.waitForTimeout(SEGUNDOS_INVULNERAVEL * 1000 + ESPERA_MS);
-  if ((await estadoDaFase(pagina)).invulneravel !== 0) problemas.push('a invulnerabilidade não acabou depois de ~1 s');
+  // Espera, quadro a quadro, a invulnerabilidade zerar e seguir zerada por alguns quadros,
+  // com teto folgado. Se ela subir no caminho, algo a religou com o Kiwi parado no Checkpoint.
+  const fimDaInvulnerabilidade = await pagina.waitForFunction(({ cena, quadros }) => {
+    const { jogo } = window.kiwirun;
+    const { invulneravel } = jogo.scene.getScene(cena);
+    const espera = (window.smokeInvulneravel ??= { anterior: invulneravel, religou: false, zerada: null });
+    if (invulneravel > espera.anterior) espera.religou = true;
+    espera.anterior = invulneravel;
+    if (invulneravel !== 0) espera.zerada = null;
+    else espera.zerada ??= jogo.loop.frame;
+    return espera.zerada !== null && jogo.loop.frame - espera.zerada >= quadros && { religou: espera.religou };
+  }, { cena: CENA_FASE, quadros: QUADROS_ESTAVEL }, { polling: 'raf', timeout: SEGUNDOS_INVULNERAVEL * 1000 * 3 })
+    .then((resultado) => resultado.jsonValue(), () => null);
+  if (fimDaInvulnerabilidade === null) problemas.push('a invulnerabilidade não acabou depois de ~1 s');
+  else if (fimDaInvulnerabilidade.religou) problemas.push('a invulnerabilidade religou com o Kiwi parado no Checkpoint');
   return problemas;
 }
 
@@ -998,6 +1016,18 @@ async function esperarSilencio(pagina, cena, ligado) {
 }
 
 /**
+ * Espera o jogo rodar dois quadros: um toque logo depois de outro da mesma tecla, sem um
+ * quadro sem ela entre os dois, conta como a tecla segurada e não como aperto novo.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo.
+ * @returns {Promise<void>} Quando os dois quadros tiverem rodado.
+ */
+async function esperarDoisQuadros(pagina) {
+  const quadro = await pagina.evaluate(() => window.kiwirun.jogo.loop.frame);
+  await pagina.waitForFunction((inicial) => window.kiwirun.jogo.loop.frame >= inicial + 2, quadro, { polling: 'raf' });
+}
+
+/**
  * Segura o Select de um controle `standard` simulado por alguns quadros e o solta.
  *
  * @param {import('playwright').Page} pagina - A página do jogo.
@@ -1165,6 +1195,7 @@ async function verificarMusica(pagina) {
   await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
   await pagina.keyboard.press('KeyM');
   if (!(await esperarSilencio(pagina, CENA_PLACAR, true))) problemas.push('M no Placar não cortou a música');
+  await esperarDoisQuadros(pagina);
   await pagina.keyboard.press('KeyM');
   if (!(await esperarSilencio(pagina, CENA_PLACAR, false))) problemas.push('M no Placar não devolveu a música');
   return problemas;
@@ -1328,8 +1359,236 @@ async function verificarPorto(navegador, url) {
       { timeout: 2000 },
     ).then(() => true, () => false);
     if (!terminou) problemas.push('tocar o fim do Porto não abriu as Iniciais nem o Placar');
+    else problemas.push(...await verificarProximaDoPorto(pagina));
   } catch (erro) {
     problemas.push(`Porto não carregou pelo Menu: ${erro.message}`);
+  } finally {
+    await contexto.close();
+  }
+  return problemas;
+}
+
+/**
+ * Do fim do Porto (Iniciais ou Placar), escolhe a "Próxima Fase" do Placar e confere que ela abre
+ * o Foguete.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo, nas Iniciais ou no Placar do Porto.
+ * @returns {Promise<string[]>} Os problemas encontrados.
+ */
+async function verificarProximaDoPorto(pagina) {
+  if (await pagina.evaluate((cena) => window.kiwirun.jogo.scene.isActive(cena), CENA_INICIAIS)) {
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    for (const letra of 'ABC') await pagina.keyboard.press(`Key${letra}`);
+  }
+  if (!(await esperarCena(pagina, CENA_PLACAR))) return ['o fim do Porto não chegou ao Placar'];
+  await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+  const placar = await estadoDoPlacar(pagina);
+  if (!placar.opcoes.includes('proxima')) return ['o Placar do Porto não oferece "Próxima Fase" (o Foguete)'];
+  for (let i = 0; i < placar.opcoes.length && (await estadoDoPlacar(pagina)).opcao !== 'proxima'; i += 1) {
+    await pagina.keyboard.press('ArrowUp');
+    await pagina.waitForTimeout(ESPERA_MS / 4);
+  }
+  await pagina.keyboard.press('Enter');
+  const aberta = await pagina.waitForFunction(
+    (cena) => window.kiwirun.jogo.scene.getScene(cena)?.kiwi?.active === true,
+    CENA_FASE,
+    { timeout: LIMITE_MS },
+  ).then(() => pagina.evaluate((cena) => window.kiwirun.jogo.scene.getScene(cena).fase.id, CENA_FASE), () => null);
+  return aberta === FASE_FOGUETE ? [] : [`a "Próxima Fase" do Porto abriu "${aberta}", não o Foguete`];
+}
+
+/**
+ * Num navegador novo, escolhe o Foguete no Menu (duas Fases abaixo da Pecuária) e confere: a
+ * câmera mostrando mais acima do Kiwi no meio da torre; uma Zona de queda marcada devolvendo o
+ * Kiwi ao Checkpoint; e o fim, no alto da torre, abrindo as Iniciais ou o Placar.
+ *
+ * @param {import('playwright').Browser} navegador - O navegador do smoke.
+ * @param {string} url - O endereço do jogo.
+ * @returns {Promise<string[]>} Os problemas encontrados.
+ */
+async function verificarFoguete(navegador, url) {
+  const problemas = [];
+  const contexto = await navegador.newContext({ viewport: { width: 1280, height: 720 } });
+  const pagina = await contexto.newPage();
+  pagina.on('console', (mensagem) => {
+    if (mensagem.type() === 'error') problemas.push(`erro no console no Foguete: ${mensagem.text()}`);
+  });
+  pagina.on('pageerror', (erro) => problemas.push(`exceção na página no Foguete: ${erro.message}`));
+  try {
+    const mapa = JSON.parse(await readFile(MAPA_FOGUETE, 'utf8'));
+    const objetos = mapa.layers.find((camada) => camada.name === 'objetos').objects;
+    await pagina.goto(url);
+    await pagina.waitForFunction((cena) => window.kiwirun?.jogo?.scene.isActive(cena), CENA_TELA_INICIAL, { timeout: LIMITE_MS });
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    await pagina.keyboard.press('Enter');
+    if (!(await esperarCena(pagina, CENA_MENU))) return ['Enter na Tela inicial não abriu o Menu do Foguete'];
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    for (let i = 0; i < 2; i += 1) {
+      await pagina.keyboard.press('ArrowDown');
+      await pagina.waitForTimeout(ESPERA_MS / 4);
+    }
+    const sobCursor = await pagina.evaluate((cena) => window.kiwirun.jogo.scene.getScene(cena).menu.fase?.id, CENA_MENU);
+    if (sobCursor !== FASE_FOGUETE) return [`duas Fases abaixo da Pecuária, o cursor do Menu foi a "${sobCursor}", não ao Foguete`];
+    await pagina.keyboard.press('Enter');
+    await pagina.waitForFunction(
+      (cena) => window.kiwirun.jogo.scene.getScene(cena)?.kiwi?.active === true,
+      CENA_FASE,
+      { timeout: LIMITE_MS },
+    );
+    if ((await pagina.evaluate((cena) => window.kiwirun.jogo.scene.getScene(cena).fase.id, CENA_FASE)) !== FASE_FOGUETE) {
+      return ['o Menu não abriu o Foguete'];
+    }
+
+    // O primeiro mover dá a partida na Fase.
+    await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+    await pagina.keyboard.down('ArrowRight');
+    await pagina.waitForTimeout(ESPERA_MS / 4);
+    await pagina.keyboard.up('ArrowRight');
+
+    // No meio da torre, longe das bordas do mapa, a câmera mostra mais acima do Kiwi que abaixo.
+    const meio = objetos.filter((objeto) => objeto.name === 'checkpoint').sort((a, b) => a.y - b.y)[1];
+    await porKiwi(pagina, meio.x, meio.y);
+    await pagina.waitForTimeout(ESPERA_MS * 3);
+    const camera = await pagina.evaluate((cena) => {
+      const fase = window.kiwirun.jogo.scene.getScene(cena);
+      const { worldView } = fase.cameras.main;
+      return { acima: fase.kiwi.y - worldView.y, abaixo: worldView.bottom - fase.kiwi.y };
+    }, CENA_FASE);
+    if (camera.acima <= camera.abaixo) problemas.push(`a câmera não olha acima do Kiwi na subida: ${camera.acima} px acima, ${camera.abaixo} abaixo`);
+
+    // Cair numa Zona de queda marcada devolve o Kiwi ao Checkpoint.
+    const checkpoint = await pagina.evaluate((cena) => ({ ...window.kiwirun.jogo.scene.getScene(cena).checkpoint }), CENA_FASE);
+    const queda = objetos.find((objeto) => objeto.name === 'queda');
+    await pagina.evaluate(([cena, x, y]) => {
+      window.kiwirun.jogo.scene.getScene(cena).kiwi.body.reset(x, y);
+    }, [CENA_FASE, queda.x + queda.width / 2, queda.y + queda.height / 2]);
+    const voltou = await pagina.waitForFunction(
+      ([cena, x, y]) => {
+        const { kiwi } = window.kiwirun.jogo.scene.getScene(cena);
+        return Math.abs(kiwi.x - x) < 2 && Math.abs(kiwi.y - y) < 4;
+      },
+      [CENA_FASE, checkpoint.x, checkpoint.y],
+      { timeout: 3000 },
+    ).then(() => true, () => false);
+    if (!voltou) problemas.push('o Kiwi numa Zona de queda marcada não voltou ao Checkpoint');
+
+    const fim = objetos.find((objeto) => objeto.name === 'fim');
+    await pagina.evaluate(([cena, x, y]) => {
+      window.kiwirun.jogo.scene.getScene(cena).kiwi.body.reset(x, y);
+    }, [CENA_FASE, fim.x + fim.width / 2, fim.y + fim.height / 2]);
+    const terminou = await pagina.waitForFunction(
+      (cenas) => cenas.some((cena) => window.kiwirun.jogo.scene.isActive(cena)),
+      [CENA_INICIAIS, CENA_PLACAR],
+      { timeout: 2000 },
+    ).then(() => true, () => false);
+    if (!terminou) problemas.push('tocar o fim do Foguete não abriu as Iniciais nem o Placar');
+  } catch (erro) {
+    problemas.push(`Foguete não carregou pelo Menu: ${erro.message}`);
+  } finally {
+    await contexto.close();
+  }
+  return problemas;
+}
+
+/**
+ * Lê da cena Fase a câmera e cada camada do fundo: a rolagem da imagem, a altura na tela, se
+ * ela fica presa à câmera e se a textura é desenhada sem suavização.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo, com a Fase ativa.
+ * @returns {Promise<{ rolagemX: number, rolagemY: number, camadas: Record<string, { x: number, y: number,
+ *   presa: boolean, nitida: boolean }> }>} A câmera e as camadas, pelo id.
+ */
+function lerFundo(pagina) {
+  return pagina.evaluate((cena) => {
+    const fase = window.kiwirun.jogo.scene.getScene(cena);
+    const { scrollX, scrollY } = fase.cameras.main;
+    const camadas = Object.fromEntries(fase.fundo.map(({ camada, imagem }) => [camada.id, {
+      x: imagem.tilePositionX,
+      y: imagem.y,
+      presa: imagem.scrollFactorX === 0 && imagem.scrollFactorY === 0,
+      nitida: imagem.texture.source[0].scaleMode === Phaser.ScaleModes.NEAREST,
+    }]));
+    return { rolagemX: scrollX, rolagemY: scrollY, camadas };
+  }, CENA_FASE);
+}
+
+/**
+ * Abre uma Fase direto, dá a partida com um toque para a direita e devolve o fundo no início
+ * e depois de pôr o Kiwi no Checkpoint mais distante do início.
+ *
+ * @param {import('playwright').Page} pagina - A página do jogo.
+ * @param {string} faseId - A Fase.
+ * @param {URL} mapa - O `.tmj` da Fase.
+ * @param {(a: { x: number, y: number }, b: { x: number, y: number }) => number} ordem - Ordena
+ *   os Checkpoints, o mais distante por último.
+ * @returns {Promise<{ antes: Awaited<ReturnType<typeof lerFundo>>, depois: Awaited<ReturnType<typeof lerFundo>> }>}
+ */
+async function fundoAoAvancar(pagina, faseId, mapa, ordem) {
+  await pagina.evaluate(([cena, id]) => {
+    const { jogo } = window.kiwirun;
+    for (const outra of jogo.scene.getScenes(true)) jogo.scene.stop(outra.scene.key);
+    jogo.scene.start(cena, { faseId: id });
+  }, [CENA_FASE, faseId]);
+  await pagina.waitForFunction((cena) => window.kiwirun.jogo.scene.getScene(cena)?.kiwi?.active === true, CENA_FASE, { timeout: LIMITE_MS });
+  await pagina.waitForTimeout(ESPERA_BLOQUEIO_MS);
+  await pagina.keyboard.down('ArrowRight');
+  await pagina.waitForTimeout(ESPERA_MS / 8);
+  await pagina.keyboard.up('ArrowRight');
+  await pagina.waitForTimeout(ESPERA_MS);
+  const antes = await lerFundo(pagina);
+  const objetos = JSON.parse(await readFile(mapa, 'utf8')).layers.find((camada) => camada.name === 'objetos').objects;
+  const longe = objetos.filter((objeto) => objeto.name === 'checkpoint').sort(ordem).at(-1);
+  await porKiwi(pagina, longe.x, longe.y);
+  await pagina.waitForTimeout(ESPERA_MS * 4);
+  return { antes, depois: await lerFundo(pagina) };
+}
+
+/**
+ * Num navegador novo, confere o parallax do fundo: na Pecuária, o céu e as montanhas rolam na
+ * horizontal mais devagar que o cenário (o céu, mais devagar ainda); no Foguete, o fundo desce
+ * na tela com fator pequeno enquanto a câmera sobe. Em ambas, o fundo fica preso à câmera e
+ * desenhado sem suavização.
+ *
+ * @param {import('playwright').Browser} navegador - O navegador do smoke.
+ * @param {string} url - O endereço do jogo.
+ * @returns {Promise<string[]>} Os problemas encontrados.
+ */
+async function verificarParallax(navegador, url) {
+  const problemas = [];
+  const contexto = await navegador.newContext({ viewport: { width: 1280, height: 720 } });
+  const pagina = await contexto.newPage();
+  pagina.on('pageerror', (erro) => problemas.push(`exceção na página no parallax: ${erro.message}`));
+  try {
+    await pagina.goto(url);
+    await pagina.waitForFunction((cena) => window.kiwirun?.jogo?.scene.isActive(cena), CENA_TELA_INICIAL, { timeout: LIMITE_MS });
+
+    const pecuaria = await fundoAoAvancar(pagina, FASE_PECUARIA, MAPA_PECUARIA, (a, b) => a.x - b.x);
+    const andou = pecuaria.depois.rolagemX - pecuaria.antes.rolagemX;
+    const rolou = (id) => pecuaria.depois.camadas[id].x - pecuaria.antes.camadas[id].x;
+    if (andou <= 0) problemas.push(`na Pecuária, a câmera não andou para a direita: ${andou} px`);
+    if (!(rolou('montanhas') > 0 && rolou('montanhas') < andou)) {
+      problemas.push(`na Pecuária, as montanhas não rolaram mais devagar que o cenário: ${rolou('montanhas')} px para ${andou}`);
+    }
+    if (!(rolou('ceu') > 0 && rolou('ceu') < rolou('montanhas'))) {
+      problemas.push(`na Pecuária, o céu não rolou mais devagar que as montanhas: ${rolou('ceu')} px para ${rolou('montanhas')}`);
+    }
+
+    const foguete = await fundoAoAvancar(pagina, FASE_FOGUETE, MAPA_FOGUETE, (a, b) => b.y - a.y);
+    const subiu = foguete.antes.rolagemY - foguete.depois.rolagemY;
+    const desceu = foguete.depois.camadas.montanhas.y - foguete.antes.camadas.montanhas.y;
+    if (subiu <= 0) problemas.push(`no Foguete, a câmera não subiu: ${subiu} px`);
+    if (!(desceu > 0 && desceu <= subiu * 0.2)) {
+      problemas.push(`no Foguete, as montanhas não acompanharam a câmera na vertical com fator pequeno: ${desceu} px para ${subiu}`);
+    }
+
+    for (const [fase, { depois }] of [[FASE_PECUARIA, pecuaria], [FASE_FOGUETE, foguete]]) {
+      for (const [id, { presa, nitida }] of Object.entries(depois.camadas)) {
+        if (!presa) problemas.push(`em ${fase}, a camada ${id} do fundo não está presa à câmera`);
+        if (!nitida) problemas.push(`em ${fase}, a camada ${id} do fundo é desenhada com suavização`);
+      }
+    }
+  } catch (erro) {
+    problemas.push(`o parallax não pôde ser conferido: ${erro.message}`);
   } finally {
     await contexto.close();
   }
@@ -1476,6 +1735,8 @@ async function verificarJogo(url) {
     problemas.push(...await verificarMusica(pagina));
     problemas.push(...await verificarToque(navegador, url));
     problemas.push(...await verificarPorto(navegador, url));
+    problemas.push(...await verificarFoguete(navegador, url));
+    problemas.push(...await verificarParallax(navegador, url));
   } catch (erro) {
     problemas.push(`Pecuária não carregou pelo Menu: ${erro.message}`);
   } finally {
@@ -1492,4 +1753,4 @@ if (problemas.length > 0) {
   console.error(`Smoke falhou:\n- ${problemas.join('\n- ')}`);
   process.exit(1);
 }
-console.log('Smoke ok: Tela inicial, seletor PT | EN, Menu, Créditos e Pecuária abertos, HUD, Itens, Samambaias-prateadas, Fatos, Checkpoint, Predadores, Placas, Ovelhas, Iniciais, Placar, Recorde (recarregar e zerar), Pausa, bloqueio de entrada, Volta por inatividade, efeitos sonoros, Silêncio, música, aviso de toque, Wake Lock e o Porto (guindastes e esteiras) funcionando, sem erro no console nem requisição fora da origem.');
+console.log('Smoke ok: Tela inicial, seletor PT | EN, Menu, Créditos e Pecuária abertos, HUD, Itens, Samambaias-prateadas, Fatos, Checkpoint, Predadores, Placas, Ovelhas, Iniciais, Placar, Recorde (recarregar e zerar), Pausa, bloqueio de entrada, Volta por inatividade, efeitos sonoros, Silêncio, música, aviso de toque, Wake Lock, o Porto (guindastes, esteiras e a "Próxima Fase" ao Foguete), o Foguete (câmera na subida, Zona de queda e o fim no alto) e o parallax do fundo (horizontal na Pecuária, vertical no Foguete) funcionando, sem erro no console nem requisição fora da origem.');
