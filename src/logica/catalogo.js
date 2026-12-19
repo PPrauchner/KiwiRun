@@ -16,6 +16,9 @@
  * @property {number | null} tempoReferencia - Tempo de referência, em segundos.
  * @property {number | null} andamento - Andamento da música na Fase, em batidas por minuto;
  *   `null` toca o andamento base.
+ * @property {boolean} [subida] - Se a Fase é uma subida vertical: a câmera olha acima do Kiwi.
+ * @property {import('./parallax.js').EixoParallax} parallax - Para que lado o fundo de montanhas
+ *   acompanha a câmera: rola na horizontal ou, numa subida, desce devagar na vertical.
  */
 
 /**
@@ -25,16 +28,6 @@
  * @property {boolean} emBreve
  * @property {Fase[]} fases
  */
-
-/**
- * Uma Fase ainda "em breve": só o nome, sem mapa.
- *
- * @param {string} id - Id da Fase.
- * @returns {Fase} A Fase em breve.
- */
-function faseEmBreve(id) {
-  return { id, chaveNome: `fase.${id}`, emBreve: true, mapa: null, itens: [], chavesFato: [], tempoReferencia: null, andamento: null };
-}
 
 /**
  * Um Mundo ainda "em breve", sem Fases.
@@ -69,6 +62,7 @@ export const MUNDOS = Object.freeze([
         tempoReferencia: 30,
         // Mais rápido que o andamento base das telas: a Fase pede pressa.
         andamento: 140,
+        parallax: 'horizontal',
       },
       {
         id: 'porto',
@@ -82,8 +76,23 @@ export const MUNDOS = Object.freeze([
         tempoReferencia: 30,
         // O andamento da Pecuária: o Porto também pede pressa.
         andamento: 140,
+        parallax: 'horizontal',
       },
-      faseEmBreve('foguete'),
+      {
+        id: 'foguete',
+        chaveNome: 'fase.foguete',
+        emBreve: false,
+        mapa: 'assets/mapas/foguete.tmj',
+        itens: ['motor', 'aleta'],
+        chavesFato: ['fato.foguete.1', 'fato.foguete.2', 'fato.foguete.3'],
+        // Provisório até o playtest, pela altura da torre: ~20 pulos de andar em andar dão
+        // ~15 s; com Capturas e as voltas às Samambaias-prateadas, ~30 s.
+        tempoReferencia: 30,
+        // O andamento das outras Fases do Mundo: a subida também pede pressa.
+        andamento: 140,
+        subida: true,
+        parallax: 'vertical',
+      },
     ],
   },
   mundoEmBreve('fauna-flora'),

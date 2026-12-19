@@ -1,6 +1,6 @@
 /**
  * @file Gera os PNGs próprios na grade de 18×18: o sprite do Kiwi (faixa de quadros),
- * um sprite por Item, o da Samambaia-prateada, um por espécie de Predador, o da Ovelha, os ícones de botão das Placas e o do Silêncio (som cortado), o da esteira, o da viga do guindaste e o tileset do Porto (contêineres e cais), desenhados por código numa paleta de pixel art. Os outros tiles vêm do Kenney Pixel
+ * um sprite por Item, o da Samambaia-prateada, um por espécie de Predador, o da Ovelha, os ícones de botão das Placas e o do Silêncio (som cortado), o da esteira, o da viga do guindaste e o tileset do Porto (contêineres e cais), as peças de foguete e o tileset do foguete, desenhados (e, fora da grade, a silhueta das montanhas do fundo) por código numa paleta de pixel art. Os outros tiles vêm do Kenney Pixel
  * Platformer (CC0). Sem dependências além do Node.
  *
  * Uso: `npm run gerar:sprites`.
@@ -12,7 +12,8 @@ import { codificarPng } from './png.js';
 import { TILE } from '../src/logica/pulo.js';
 import { imagemItem, imagemPredador } from '../src/logica/catalogo.js';
 import { BOTOES } from '../src/logica/placa.js';
-import { TILES_PORTO, TILESET_PORTO } from './tileset.js';
+import { TILES_PORTO, TILESET_FOGUETE, TILESET_PORTO } from './tileset.js';
+import { MONTANHAS } from '../src/logica/parallax.js';
 
 const RAIZ_REPO = fileURLToPath(new URL('..', import.meta.url));
 export const IMAGEM_KIWI = 'assets/sprites/kiwi.png';
@@ -152,12 +153,59 @@ function desenhoCaixa(x, y) {
   return COR_CAIXA.madeira;
 }
 
+/** Paleta das peças de foguete: metal do motor, a chama e a aleta vermelha. */
+const COR_PECA = Object.freeze({
+  contorno: 0x222034,
+  metal: 0x9badb7,
+  sombra: 0x595652,
+  chama: 0xdf7126,
+  aleta: 0xac3232,
+  aletaClara: 0xd95763,
+});
+
+/**
+ * Motor de foguete: a cabeça escura em cima, o bocal de metal que se abre para baixo e uma
+ * chama curta saindo dele.
+ *
+ * @type {Desenho}
+ */
+function desenhoMotor(x, y) {
+  const centro = x + 0.5 - 9;
+  if (y >= 1 && y <= 4) return Math.abs(centro) <= 2.5 ? COR_PECA.contorno : null;
+  if (y >= 5 && y <= 14) {
+    const meiaLargura = 2 + ((y - 5) * 4.5) / 9;
+    if (Math.abs(centro) > meiaLargura) return null;
+    if (Math.abs(centro) > meiaLargura - 1 || y === 14) return COR_PECA.contorno;
+    return centro > 0 ? COR_PECA.sombra : COR_PECA.metal;
+  }
+  if (y >= 15 && y <= 17) return Math.abs(centro) <= 4 - (y - 15) * 1.5 ? COR_PECA.chama : null;
+  return null;
+}
+
+/**
+ * Aleta de foguete: um triângulo vermelho de borda reta à esquerda, com contorno escuro e
+ * a base presa numa faixa de metal.
+ *
+ * @type {Desenho}
+ */
+function desenhoAleta(x, y) {
+  if (y >= 15 && y <= 16) return x >= 3 && x <= 15 ? COR_PECA.contorno : null;
+  if (y < 2 || y > 14 || x < 3) return null;
+  // A borda inclinada vai do topo da borda reta até a ponta de baixo, à direita.
+  const limite = 3 + ((y - 2) * 12) / 12;
+  if (x > limite) return null;
+  if (x === 3 || x >= limite - 1 || y === 2) return COR_PECA.contorno;
+  return x <= 5 ? COR_PECA.aletaClara : COR_PECA.aleta;
+}
+
 /** Desenho de cada Item, pelo id do catálogo. */
 export const DESENHOS_ITENS = Object.freeze({
   la: desenhoLa,
   leite: desenhoLeite,
   kiwifruta: desenhoKiwifruta,
   caixa: desenhoCaixa,
+  motor: desenhoMotor,
+  aleta: desenhoAleta,
 });
 
 export const IMAGEM_SAMAMBAIA = 'assets/sprites/samambaia.png';
@@ -504,6 +552,158 @@ const DESENHOS_TILES_PORTO = Object.freeze([
   desenhoConcretoBase,
 ]);
 
+/** Paleta do foguete: o corpo escuro de compósito, a coifa clara e os bocais de metal. */
+const COR_FOGUETE = Object.freeze({
+  contorno: 0x222034,
+  corpo: 0x3f3f4a,
+  brilho: 0x595652,
+  coifa: 0xe4ecf2,
+  coifaSombra: 0x9badb7,
+  faixa: 0xe4ecf2,
+  bocal: 0x9badb7,
+});
+
+/** Largura do foguete em pixels (2 tiles) e as colunas do corpo dentro dela. */
+const LARGURA_FOGUETE = 2 * TILE;
+const CORPO_FOGUETE = Object.freeze({ esquerda: 6, direita: LARGURA_FOGUETE - 7 });
+
+/**
+ * Uma linha do corpo do foguete: contorno nas bordas, um brilho à esquerda e o compósito escuro.
+ *
+ * @param {number} x - Coluna, de 0 à largura do foguete.
+ * @returns {number | null} A cor do pixel.
+ */
+function corpoDoFoguete(x) {
+  if (x < CORPO_FOGUETE.esquerda || x > CORPO_FOGUETE.direita) return null;
+  if (x === CORPO_FOGUETE.esquerda || x === CORPO_FOGUETE.direita) return COR_FOGUETE.contorno;
+  return x <= CORPO_FOGUETE.esquerda + 3 && x >= CORPO_FOGUETE.esquerda + 2 ? COR_FOGUETE.brilho : COR_FOGUETE.corpo;
+}
+
+/**
+ * Coifa: a ponta clara, que se alarga de cima até a largura do corpo.
+ *
+ * @param {number} x
+ * @param {number} y
+ * @returns {number | null} A cor do pixel.
+ */
+function coifaDoFoguete(x, y) {
+  const centro = x + 0.5 - LARGURA_FOGUETE / 2;
+  const meiaLargura = ((CORPO_FOGUETE.direita - CORPO_FOGUETE.esquerda + 1) / 2) * Math.sqrt((y + 1) / TILE);
+  if (Math.abs(centro) > meiaLargura) return null;
+  if (Math.abs(centro) > meiaLargura - 1) return COR_FOGUETE.contorno;
+  return centro > 0 ? COR_FOGUETE.coifaSombra : COR_FOGUETE.coifa;
+}
+
+/**
+ * Faixa: o corpo com uma cinta clara no meio.
+ *
+ * @param {number} x
+ * @param {number} y
+ * @returns {number | null} A cor do pixel.
+ */
+function faixaDoFoguete(x, y) {
+  const cor = corpoDoFoguete(x);
+  if (cor === null || cor === COR_FOGUETE.contorno) return cor;
+  return y >= 6 && y <= 11 ? COR_FOGUETE.faixa : cor;
+}
+
+/**
+ * Motores: o fim do corpo em cima e três bocais de metal que se abrem para baixo.
+ *
+ * @param {number} x
+ * @param {number} y
+ * @returns {number | null} A cor do pixel.
+ */
+function motoresDoFoguete(x, y) {
+  if (y <= 6) return y === 6 ? (corpoDoFoguete(x) && COR_FOGUETE.contorno) : corpoDoFoguete(x);
+  const meiaLargura = 1.5 + ((y - 7) * 2) / 10;
+  const bocal = [11, 18, 25].some((centro) => Math.abs(x + 0.5 - centro) <= meiaLargura);
+  return bocal ? COR_FOGUETE.bocal : null;
+}
+
+/**
+ * Corta uma parte de 2 tiles de largura do foguete nas suas metades esquerda e direita.
+ *
+ * @param {(x: number, y: number) => number | null} parte - A parte, com x de 0 a 35.
+ * @returns {Desenho[]} A metade esquerda e a direita.
+ */
+function metadesDoFoguete(parte) {
+  return [(x, y) => parte(x, y), (x, y) => parte(x + TILE, y)];
+}
+
+/** Desenho de cada tile do foguete, na ordem dos ids do tileset. */
+const DESENHOS_TILES_FOGUETE = Object.freeze(
+  [coifaDoFoguete, (x) => corpoDoFoguete(x), faixaDoFoguete, motoresDoFoguete].flatMap(metadesDoFoguete),
+);
+
+/** Paleta das montanhas: rocha e neve, com o lado direito de cada pico na sombra. */
+const COR_MONTANHA = Object.freeze({
+  rocha: 0x9badb7,
+  rochaSombra: 0x847e87,
+  neve: 0xffffff,
+  neveSombra: 0xcbdbfc,
+});
+
+/**
+ * Picos dos Alpes do Sul: coluna e altura do cume a partir do topo da imagem, em pixels. O mais
+ * alto fica na frente dos outros.
+ */
+const PICOS = Object.freeze([[40, 4], [118, 30], [170, 0], [250, 22], [300, 40]]);
+/** Quantos pixels a encosta desce por coluna: os Alpes do Sul são íngremes. */
+const INCLINACAO = 1.5;
+/** Profundidade da neve no pico mais alto; picos mais baixos têm menos. */
+const NEVE_MAXIMA = 30;
+/** Dente da borda de baixo da neve, que repete a cada 5 colunas. */
+const DENTES_NEVE = Object.freeze([0, 2, 1, 3, 1]);
+/**
+ * A face na sombra: uma faixa rente à encosta direita de cada pico, com esta espessura no cume,
+ * que afina 1 pixel a cada tantos que desce, até sumir.
+ */
+const FACE_SOMBRA = 28;
+const AFINAMENTO_SOMBRA = 3;
+
+/**
+ * O pico que cobre um pixel: entre os que o têm sob a encosta, o mais alto, que fica na frente.
+ * Conta as cópias vizinhas de cada pico, para a imagem repetir sem emenda.
+ *
+ * @param {number} x - Coluna, de 0 à largura das montanhas.
+ * @param {number} y - Linha, de 0 à altura das montanhas.
+ * @returns {{ cume: number, aDireita: boolean, profundidade: number } | null} A altura do cume do
+ *   pico, se o pixel fica à direita dele e quantos pixels abaixo da encosta, ou null se nenhum
+ *   pico o cobre.
+ */
+function picoNoPixel(x, y) {
+  let frente = null;
+  for (const [picoX, cume] of PICOS) {
+    for (const copia of [-MONTANHAS.largura, 0, MONTANHAS.largura]) {
+      const distancia = x - (picoX + copia);
+      const profundidade = y - cume - Math.floor(Math.abs(distancia) * INCLINACAO);
+      if (profundidade >= 0 && (frente === null || cume < frente.cume)) frente = { cume, aDireita: distancia > 0, profundidade };
+    }
+  }
+  return frente;
+}
+
+/**
+ * A silhueta das montanhas: picos com neve no cume, iluminados pela esquerda, e a rocha até o
+ * pé da imagem.
+ *
+ * @param {number} x - Coluna, de 0 à largura das montanhas.
+ * @param {number} y - Linha, de 0 à altura das montanhas.
+ * @returns {number | null} A cor do pixel, ou null para o céu.
+ */
+export function desenhoMontanhas(x, y) {
+  const pico = picoNoPixel(x, y);
+  if (pico === null) return null;
+  const { cume, aDireita, profundidade } = pico;
+  const neve = Math.max(0, NEVE_MAXIMA - cume * 0.75);
+  if (neve > 0 && y < cume + neve + DENTES_NEVE[x % DENTES_NEVE.length]) {
+    return aDireita ? COR_MONTANHA.neveSombra : COR_MONTANHA.neve;
+  }
+  const espessura = FACE_SOMBRA - (y - cume) / AFINAMENTO_SOMBRA;
+  return aDireita && profundidade < espessura ? COR_MONTANHA.rochaSombra : COR_MONTANHA.rocha;
+}
+
 /**
  * Junta desenhos 18×18 numa grade, da esquerda para a direita e de cima para baixo.
  *
@@ -557,4 +757,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await gravar(IMAGEM_GUINDASTE, montarGrade([desenhoGuindaste], 1));
   console.log(`Gerado ${IMAGEM_GUINDASTE}`);
   console.log(`Gerado ${TILESET_PORTO.imagem}`);
+  await gravar(TILESET_FOGUETE.imagem, montarGrade(DESENHOS_TILES_FOGUETE, TILESET_FOGUETE.colunas));
+  console.log(`Gerado ${TILESET_FOGUETE.imagem}`);
+  await gravar(MONTANHAS.imagem, codificarPng(MONTANHAS.largura, MONTANHAS.altura, desenhoMontanhas));
+  console.log(`Gerado ${MONTANHAS.imagem}`);
 }
